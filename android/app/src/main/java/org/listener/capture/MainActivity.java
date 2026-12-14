@@ -22,6 +22,7 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private String pending;
+    private boolean showingPaused;
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private GradientDrawable shape(int color, int r) {
@@ -112,13 +113,14 @@ public final class MainActivity extends Activity {
         desc = text(card, "", 15, CLOUD, 8);
         LinearLayout buttons = box(card, true, 24);
         primary = button(buttons, "", MINT, INK, v -> {
-            if (CaptureService.active) send("pause");
+            if (CaptureService.active) send(showingPaused ? "resume" : "pause");
             else if (vault.paired()) requestStart("start");
             else configure();
         });
         secondary = button(buttons, "", 0xff29594f, PAPER, v -> {
             if (!CaptureService.active) requestStart("trial");
-            else if (CaptureService.trial) send("stop");
+            else if (CaptureService.trial || showingPaused) send("stop");
+            else if (CaptureService.paused) return;
             else {
                 send("mark");
                 toast("Marked this clip and the next 15 seconds");
@@ -163,18 +165,21 @@ public final class MainActivity extends Activity {
             badge.setText("Battery  " + percent + "%");
             String reason = CaptureService.state != null ? CaptureService.state : prefs.getString("state", "");
             String waiting = live ? CaptureService.waiting : null;
-            mode.setText(waiting != null ? "AUTO-RESUME" : live ? "MIC ON" : "MIC OFF");
-            heading.setText(waiting != null ? waiting : live ? (test ? "Battery trial" :
+            boolean paused = live && CaptureService.paused;
+            showingPaused = paused;
+            mode.setText(paused ? "MIC OFF" : waiting != null ? "AUTO-RESUME" : live ? "MIC ON" : "MIC OFF");
+            heading.setText(paused ? "Paused" : waiting != null ? waiting : live ? (test ? "Battery trial" :
                     CaptureService.capturing ? "Capturing speech" : "Listening") :
                     ("Paused".equals(reason) ? "Paused" : paired ? "Ready to listen" : "Start here"));
-            desc.setText(waiting != null ? "Skipping audio. Listener will resume automatically. Tap Pause to keep it off."
+            desc.setText(paused ? "The microphone is off. Resume here or from the notification. Session limits still apply."
+                    : waiting != null ? "Skipping audio. Listener will resume automatically. Tap Pause to keep it off."
                     : live ? test ? "Trial audio is discarded. This trial ends after an hour."
                     : "Speech detection runs here. Clips sync over Wi-Fi. Media playback pauses capture."
                     : paired ? "Start a new session or run a one-hour trial without saving new audio."
                     : "Connect your server or try the microphone for an hour without saving audio.");
-            primary.setText(live ? "Pause" : paired ? "Start" : "Connect");
+            primary.setText(paused ? "Resume" : live ? "Pause" : paired ? "Start" : "Connect");
             secondary.setVisibility(waiting != null && !test ? View.GONE : View.VISIBLE);
-            secondary.setText(live ? test ? "End trial" : "Remember" : "Battery trial");
+            secondary.setText(paused ? "Stop" : live ? test ? "End trial" : "Remember" : "Battery trial");
             last.setText(live ? "This session" : reason.isEmpty() ? "Session summary" : reason);
             clock.setText(String.format(Locale.ROOT, "%d:%02d:%02d", secs/3600, secs/60%60, secs%60));
             int begin = live ? CaptureService.initial : prefs.getInt("initial", -1);

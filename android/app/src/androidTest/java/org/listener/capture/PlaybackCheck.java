@@ -1,6 +1,8 @@
 package org.listener.capture;
 
 import android.app.Instrumentation;
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
@@ -21,11 +23,26 @@ final class PlaybackCheck {
         }
     }
 
-    static String run(Instrumentation test) {
+    private static Notification.Action action(Context ctx, String label) {
+        for (android.service.notification.StatusBarNotification sbn :
+                ctx.getSystemService(NotificationManager.class).getActiveNotifications()) {
+            if (sbn.getId() != 7) continue;
+            for (Notification.Action action : sbn.getNotification().actions)
+                if (label.contentEquals(action.title)) return action;
+        }
+        return null;
+    }
+
+    private static void tap(Context ctx, String label) throws Exception {
+        await(() -> action(ctx, label) != null, "Missing " + label);
+        action(ctx, label).actionIntent.send();
+    }
+
+    static String run(Instrumentation test) throws Exception {
         if (!Build.HARDWARE.startsWith("ranchu") && !Build.HARDWARE.startsWith("goldfish"))
             throw new IllegalStateException("Requires a disposable emulator");
         Context ctx = test.getTargetContext();
-        test.startActivitySync(new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        android.app.Activity activity = test.startActivitySync(new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Intent service = new Intent(ctx, CaptureService.class);
         AudioTrack track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
@@ -50,12 +67,37 @@ final class PlaybackCheck {
             await(() -> CaptureService.waiting == null && CaptureService.analyzed > before, "Resume");
             track.play();
             await(() -> "Media playing".equals(CaptureService.waiting), "Second hold");
-            ctx.startService(new Intent(service).setAction("pause"));
-            await(() -> !CaptureService.active, "Manual pause");
+            long session = CaptureService.start;
+            test.runOnMainSync(() -> activity.moveTaskToBack(true));
+            tap(ctx, "Pause");
+            await(() -> CaptureService.paused && action(ctx, "Resume") != null, "Manual pause");
             track.pause();
+            int held = CaptureService.analyzed;
             SystemClock.sleep(2600);
-            if (CaptureService.active) throw new AssertionError("Manual pause overridden");
-            return "PASS media hold, resume and manual pause";
+            if (!CaptureService.active || !CaptureService.paused || CaptureService.analyzed != held
+                    || action(ctx, "Stop") == null || action(ctx, "Remember") != null)
+                throw new AssertionError("Manual pause overridden or controls missing");
+            tap(ctx, "Resume");
+            await(() -> CaptureService.analyzed > held, "Resume in background");
+            if (CaptureService.start != session || !CaptureService.trial)
+                throw new AssertionError("Session reset");
+            tap(ctx, "Pause");
+            await(() -> CaptureService.paused && action(ctx, "Resume") != null, "Pause active mic");
+            android.media.AudioManager audio = ctx.getSystemService(android.media.AudioManager.class);
+            await(() -> audio.getActiveRecordingConfigurations().isEmpty(), "Mic still held");
+            int pausedAt = CaptureService.analyzed;
+            track.play();
+            await(() -> audio.isMusicActive(), "New playback");
+            tap(ctx, "Resume");
+            await(() -> "Media playing".equals(CaptureService.waiting), "Resume respects playback");
+            if (CaptureService.analyzed != pausedAt) throw new AssertionError("Media captured");
+            track.pause();
+            await(() -> CaptureService.analyzed > pausedAt, "Resume after playback");
+            tap(ctx, "Pause");
+            await(() -> action(ctx, "Resume") != null, "Third pause");
+            tap(ctx, "Stop");
+            await(() -> !CaptureService.active && action(ctx, "Resume") == null, "Stop while paused");
+            return "PASS background shade pause, mic release, resume, media holds and stop";
         } finally {
             track.release();
             if (CaptureService.active) ctx.startService(new Intent(service).setAction("stop"));

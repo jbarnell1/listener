@@ -8,8 +8,9 @@ public final class PauseTile extends TileService {
     @Override public void onStartListening() {
         Tile tile = getQsTile();
         if (tile == null) return;
-        tile.setState(CaptureService.active ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-        tile.setLabel(CaptureService.active ? "Pause Listener" : "Mic off");
+        boolean listening = CaptureService.active && !CaptureService.paused;
+        tile.setState(listening ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+        tile.setLabel(listening ? "Pause Listener" : "Mic off");
         tile.updateTile();
     }
 

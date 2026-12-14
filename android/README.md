@@ -22,7 +22,11 @@ is needed. Android chooses the active microphone, so check the input if a headse
    Pairing saves values locally. The server authenticates the first upload.
 4. Pause from the app, notification or optional Quick Settings tile (edit
    Quick Settings to add Listener). Pause closes the clip and turns the microphone off.
-   Start again from the visible app after a manual pause. During an active session,
+   The paused notification stays in the shade. Expand it to tap **Resume** (unlock
+   first if needed) or **Stop**. Resume continues the same session, including its
+   time and battery limits. Pause never resumes on its own. Stop ends the session
+   and removes the notification. The Quick Settings tile stays pause-only.
+   During an active session,
    Android-reported media playback and call mode temporarily release the mic.
    Listener waits through a silenced stream when another recorder has priority.
    The notification shows the interruption and the service resumes automatically
@@ -103,4 +107,4 @@ speech, copy a locally synthesized mono 16 kHz signed 16-bit little-endian raw f
 into the disposable debug app's cache as `test.pcm`. Keep the file out of Git.
 On a disposable emulator started with `-no-audio`, grant the debug app microphone
 and notification permissions and pass `-e playback yes` to the instrumentation
-command above to exercise a media hold, automatic resumption and manual pause.
+command above to exercise background notification controls, mic release, media holds and Stop.

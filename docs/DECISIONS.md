@@ -5,6 +5,12 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-061 - Distinguish a manual microphone pause from ending a session
+**2026-12-14.** Keep the existing foreground session and its notification during manual
+pause. Release the recorder, finish the clip, clear lead-in and marks, and require an
+explicit Resume. Resume rechecks media and call state. Time and battery limits still
+apply. A stopped service cannot be restarted with a stale Resume action.
+
 ### ADR-059 - Local speech gating and temporary audio interruptions
 **2026-12-14.** Refines ADR-058. A quiet and modulation check inspired by ADR-053 gates
 WebRTC voice activity detection to reduce noise uploads while retaining a short lead-in.

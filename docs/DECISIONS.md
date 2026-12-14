@@ -5,6 +5,14 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-060 - Keep Listener on the application host and lease GPU time
+**2026-12-14.** Small servers may have no CUDA device. The optional private gateway
+receives individual clips for ASR and diarization, and model prompts for extraction.
+The server retains the queue, identity matching, profiles, task decisions, UI and sync.
+The ASR endpoint can be a smaller GPU with a separate bearer credential. Requests
+do not follow redirects or use proxy environment variables. Gateway outages defer
+work and never trigger cloud failover. See [deployment](../homelab/GATEWAY.md).
+
 ### ADR-057 - Share-ready: AGPL-3.0, household values out of the tree, CI
 **2026-11-14.** The repository is public and about to be posted, so it has to be usable and
 safe for strangers. **License:** GNU AGPL v3.0 for the firmware, server code and docs

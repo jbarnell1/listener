@@ -13,6 +13,7 @@ import sys
 import threading
 
 import db
+import inference
 
 HOME = os.path.expanduser("~")
 WX_PY = f"{HOME}/listener-wx/bin/python"      # WhisperX (transcribe + align)
@@ -145,7 +146,11 @@ def process_audio(audio, model="large-v3", chunk_id=None, verbose=False):
     # Timeout scales with audio length so a long, genuinely multi-speaker conversation
     # isn't killed, but a degenerate micro-turn explosion on a noise chunk is (ADR-048).
     dur = _duration_s(audio)
-    words = _server_request("wx", WX_PY, "wx_align.py",
+    if inference.endpoint():
+        words = inference.transcribe(audio, model, db.cfg(_c, "asr_no_speech_max", 0.6),
+                                      db.cfg(_c, "asr_min_logprob", -1.0), dur)
+    else:
+        words = _server_request("wx", WX_PY, "wx_align.py",
                             {"audio": audio, "model": model, "names": _names,
                              "nospeech": db.cfg(_c, "asr_no_speech_max", 0.6),
                              "minlogprob": db.cfg(_c, "asr_min_logprob", -1.0)},
@@ -166,7 +171,10 @@ def process_audio(audio, model="large-v3", chunk_id=None, verbose=False):
         print("[2/2] diarize + identify       (cu13)  ...", file=sys.stderr, flush=True)
     # Pass the word timings so the diarizer trims each speaker's ECAPA embedding to the
     # actual speech (not the silence-padded turn) - better ID + voiceprints (ADR-051).
-    turns = _server_request("diar", DIAR_PY, "identify.py",
+    if inference.endpoint():
+        turns = inference.diarize(audio, words, dur)
+    else:
+        turns = _server_request("diar", DIAR_PY, "identify.py",
                             {"audio": audio, "words": words},
                             timeout=int(60 + 10 * dur))
 

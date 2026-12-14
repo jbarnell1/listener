@@ -12,8 +12,10 @@ import json
 import urllib.request
 
 import db
+import inference
+import httpx
 
-OLLAMA = "http://127.0.0.1:11434/api/chat"
+OLLAMA = inference.chat_url()
 DEFAULT_MODEL = "qwen3:8b"
 
 
@@ -28,6 +30,15 @@ def chat(system, user, *, fmt="json", think=False, temperature=0, timeout=180):
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],
     }).encode()
+    if inference.endpoint("LISTENER_LLM_URL"):
+        try:
+            r = httpx.post(OLLAMA, content=body, headers={"Content-Type": "application/json",
+                           "X-GPU-Priority": "background"}, trust_env=False, timeout=timeout)
+        except httpx.TransportError:
+            raise inference.Deferred from None
+        if r.status_code != 200:
+            raise inference.Deferred
+        return r.json()["message"]["content"]
     req = urllib.request.Request(OLLAMA, body, {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)["message"]["content"]

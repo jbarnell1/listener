@@ -8,9 +8,6 @@ Embeddings are stored as float32 BLOBs in the `embeddings` table (see db.py).
 import os
 
 import numpy as np
-import torch
-import torchaudio
-from speechbrain.inference.speaker import EncoderClassifier
 
 import db
 
@@ -20,7 +17,9 @@ MATCH_THRESHOLD = 0.40  # cosine to call it the same person (Q-S6, tunable)
 _MODEL = None
 
 
-def ecapa() -> EncoderClassifier:
+def ecapa():
+    from speechbrain.inference.speaker import EncoderClassifier
+
     global _MODEL
     if _MODEL is None:
         _MODEL = EncoderClassifier.from_hparams(
@@ -32,6 +31,7 @@ def ecapa() -> EncoderClassifier:
 
 
 def _load_mono16k(path: str):
+    import torchaudio
     sig, sr = torchaudio.load(path)
     if sig.shape[0] > 1:
         sig = sig.mean(dim=0, keepdim=True)
@@ -53,6 +53,7 @@ def embed_segments(path: str, turns):
     chunks = [c for c in chunks if c.shape[1] > 0]
     if not chunks:
         return None
+    import torch
     return ecapa().encode_batch(torch.cat(chunks, dim=1)).squeeze().detach().cpu().numpy()
 
 

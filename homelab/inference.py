@@ -1,0 +1,109 @@
+"""Private GPU gateways. All persistence, matching and decisions stay in Listener."""
+import json
+import math
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+
+
+class Deferred(Exception):
+    """The remote accelerator is temporarily unavailable. Leave this chunk pending."""
+
+
+def endpoint(name="LISTENER_GPU_URL"):
+    raw = (os.getenv(name) or os.getenv("LISTENER_GPU_URL") or "").rstrip("/")
+    if not raw:
+        return ""
+    u = urlsplit(raw)
+    if (u.scheme != "https" or u.username is not None or u.query or u.fragment
+            or u.path or not u.hostname or not u.hostname.endswith(".ts.net")):
+        raise ValueError("Use a private tailnet HTTPS gateway origin")
+    return raw
+
+
+def chat_url():
+    return (endpoint("LISTENER_LLM_URL") or "http://127.0.0.1:11434") + "/api/chat"
+
+
+def post(url, route, audio, fields, timeout):
+    headers = {"X-GPU-Priority": "background"}
+    if route == "transcriptions" and os.getenv("LISTENER_ASR_URL"):
+        try:
+            token = Path(os.environ["LISTENER_ASR_TOKEN_FILE"]).read_text().strip()
+        except (OSError, KeyError):
+            raise Deferred from None
+        if len(token) < 32:
+            raise Deferred
+        headers.update({"Authorization": "Bearer " + token, "Content-Type": "audio/wav"})
+    try:
+        with open(audio, "rb") as stream:
+            if "Authorization" in headers:
+                payload = {"content": stream.read(8*1024*1024+1)}
+            else:
+                payload = {"data": fields, "files": {"file": ("clip.wav", stream, "audio/wav")}}
+            response = httpx.post(url + "/v1/audio/" + route, **payload, headers=headers,
+                                  timeout=timeout, trust_env=False, follow_redirects=False)
+    except httpx.TransportError:
+        raise Deferred from None
+    if response.status_code != 200:
+        if response.status_code in (400, 413, 422):
+            raise ValueError("Gateway rejected audio")
+        raise Deferred
+    return response.json()
+
+
+def accepted(result, max_silence, min_probability):
+    try:
+        from asr_filter import is_hallucination
+    except ImportError:  # older installations have no local phrase filter
+        is_hallucination = None
+    segments = result["segments"]
+    words = result["words"]
+    if any(s["text"].strip() for s in segments) and not words:
+        raise ValueError("Missing word alignment")
+    spans = [(float(s["start"]), float(s["end"])) for s in segments
+             if s["no_speech_prob"] <= max_silence and s["avg_logprob"] >= min_probability
+             and not (is_hallucination and is_hallucination(s["text"]))]
+    clean = []
+    for w in words:
+        start, end = float(w["start"]), float(w["end"])
+        if not 0 <= start <= end or not math.isfinite(end):
+            raise ValueError("Invalid word timing")
+        if w["word"].strip() and any(a <= (start+end)/2 <= b for a, b in spans):
+            clean.append({"word": w["word"].strip(), "start": start, "end": end})
+    return clean
+
+
+def transcribe(audio, model, max_silence, min_probability, duration):
+    result = post(endpoint("LISTENER_ASR_URL"), "transcriptions", audio,
+                  {"model": model, "response_format": "verbose_json", "language": "en"}, 90+duration*12)
+    return accepted(result, max_silence, min_probability)
+
+
+def diarize(audio, words, duration):
+    import numpy as np
+    import db
+    from speakerid import SpeakerDB
+
+    timing = [{"start": w["start"], "end": w["end"]} for w in words]
+    conn = db.connect()
+    threshold = db.cfg(conn, "diar_cluster_threshold", 0.60)
+    minimum = db.cfg(conn, "voice_min_new_secs", 2.0)
+    conn.close()
+    result = post(endpoint(), "diarize", audio, {"words": json.dumps(timing),
+                  "cluster_threshold": str(threshold)}, 90+duration*12)
+    speakers = SpeakerDB()
+    labels = {}
+    for key, item in result["embeddings"].items():
+        if item:
+            vector = np.asarray(item["vector"], dtype=np.float32)
+            if vector.shape != (192,) or not np.isfinite(vector).all():
+                raise ValueError("Invalid speaker embedding")
+            label, _, sid = speakers.identify(vector, create_unknown=item["seconds"] >= minimum)
+            labels[key] = (label, sid)
+    turns = result["turns"]
+    for turn in turns:
+        turn["name"], turn["speaker_id"] = labels.get(turn["speaker"], ("?", None))
+    return turns

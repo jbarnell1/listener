@@ -17,7 +17,7 @@ import time
 import db
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BACKUP_DIR = os.path.join(HERE, "backups")
+BACKUP_DIR = os.path.join(os.environ.get("LISTENER_DATA_DIR") or HERE, "backups")
 KEEP = int(os.environ.get("LISTENER_BACKUP_KEEP", "14"))
 
 

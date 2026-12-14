@@ -1,0 +1,25 @@
+# Listener on a CPU-only server
+
+Run a single application instance. The app, queue, database, voice matching, review and scheduled jobs live on that host. Only model inference runs on GPUs. The default local setup is unchanged without gateway settings.
+
+## Deploy
+
+Use Docker Compose with raw env file support. In this directory create private, private/home and data as mode 0700 directories owned by UID 1000. Set LISTENER_GPU_URL to the private HTTPS origin of your trusted gateway and LISTENER_INGEST_SECRET to a strong unique value in a protected .env file. Configure the existing application variables in private/app.env, one raw KEY=value per line. Do not commit secrets. The dashboard is bound to host loopback on port 18080. Place it behind an owner-only HTTPS proxy that strips /listener. Never publish the dashboard. Keep ingest and telemetry on their separate signed paths. Verify /healthz and the phone queue before decommissioning the original host.
+
+When migrating, stop all old writers and automatic restarts first. Use SQLite's online backup API. Transfer that snapshot and the matching chunks directory through an authenticated encrypted channel. Run migrate_paths.py against the destination before starting. Retain the old copy offline for rollback. Keep provider credentials private and limited to the integrations on this host. Check the configured retention period, Google sync, VAPID identity, SMTP and any rclone destination before starting the scheduler. Do not start two schedulers. Run docker compose up -d --build --wait. If the new host has already accepted uploads, reconcile those before rolling back.
+
+## Compute contract
+
+The shared HTTPS gateway on the private tailnet implements POST /v1/audio/transcriptions (verbose JSON with word timestamps), /v1/audio/diarize (turns and 192-dimensional speaker vectors) and /api/chat (Ollama). Listener sends normalized clips and only word timings to the diarizer. Speaker matching stays local. Local prompt processing may send sensitive text to the configured inference host. Set LISTENER_LLM_URL only to override the chat origin. The assistant requests interactive priority and the worker uses background priority. Configure both models on the gateway, and verify that no gateway or model server retains request bodies or forwards them to a cloud backend. Restrict access in the tailnet ACL.
+
+## Optional smaller CUDA node
+
+For a Pascal-class GPU start with small.en and INT8 with float32 accumulation. Verify CUDA 12, cuDNN 9 and an appropriate CTranslate2 binary on the actual device before use. CUDA 13 builds may omit this architecture. In a dedicated Python 3.12 environment on the GPU PC install requirements-asr.txt and preload a trusted local CTranslate2-format Whisper model including tokenizer files. Set ASR_MODEL_DIR to that directory and ASR_TOKEN_FILE to a restricted file containing a unique random 64-character hex token. Launch from this directory with:
+
+```
+python -m uvicorn asr_node:app --host 127.0.0.1 --port 18765 --no-access-log
+```
+
+Put the loopback endpoint behind tailnet-only HTTPS. Authorize only the app host. There is no database, queue, account sync or speaker enrollment on this node. It processes a single authenticated, size-limited 16 kHz mono PCM WAV in memory and rejects concurrent requests. Keep the model local. Verify a synthetic clip first. Then put a copy of the shared token in private/home/asr.key on the app host and set LISTENER_ASR_TOKEN_FILE=/home/listener/asr.key, LISTENER_ASR_URL to the private node origin and LISTENER_ASR_MODEL=small.en in private/app.env. Recreate the app container. This route handles transcription only. Diarization and chat still use the shared gateway. Unavailable nodes defer work. No automatic cloud or secondary-host fallback. Remove both ASR override settings to intentionally return transcription to the shared gateway.
+
+A pending queue is subject to the existing audio retention window. Monitor the oldest pending timestamp during outages. Word timestamps differ from WhisperX forced alignment. Review a representative sample for speech recognition and speaker accuracy before enabling automatic calendar writes.

@@ -52,6 +52,9 @@ sdkconfig.old
 # Claude Code local settings
 .claude/settings.local.json
 
+homelab/private/
+homelab/.env
+
 # OS / editor
 Thumbs.db
 .DS_Store

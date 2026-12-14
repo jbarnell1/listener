@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 import db
 import llm
+import playtime
 
 TZ_NAME = db.TZ_NAME
 TZ = ZoneInfo(TZ_NAME)
@@ -54,8 +55,8 @@ kind (decides where it goes - calendar, tasks, or the digest):
                with or without a deadline.
 - "followup" = something to revisit with NO concrete action or deadline.
 
-Everyday speech rarely sounds like a task - capture the INTENT behind it:
-- "we're out of coffee" → task "buy coffee"; "I should call mom" → "call mom";
+Require a specific commitment or request:
+- "I should call mom" → "call mom";
   "don't let me forget the dentist tomorrow" → "call the dentist".
 - Skip pure chatter, opinions, and hypotheticals ("if it rains we'll cancel"), and
   anything negated or already done ("never mind, I already did it").
@@ -250,16 +251,16 @@ def seed_demo(conn):
 
 def run_for_transcript(conn, tid, verbose=False, marked=False):
     """Extract action items from transcript `tid` (speaker-aware) and store them.
-    `marked` = the device REC/"remember" button was pressed for this chunk, so its
-    items are deliberate captures (high confidence, never triaged). ADR-038.
+    A manual mark is a hint. Each candidate still needs its own evidence.
     Returns the list of intents. Used by the worker and the CLI."""
     convo = conversation_for(tid)
     now_local = datetime.now(TZ)
     system = SYSTEM % {"now": now_local.strftime("%Y-%m-%d %H:%M (%A)"), "tz": TZ_NAME}
+    system += playtime.GUIDANCE
     preamble = context_preamble(conn, convo)
     user = (f"CONTEXT:\n{preamble}\n\n" if preamble else "") + f"CONVERSATION:\n{convo}"
     data = llm.chat_json(system, user, want="intents")   # validate + retry (ADR-043)
-    intents = data.get("intents", [])
+    intents = playtime.select(conn, tid, data, marked)
     triage_thr = db.cfg(conn, "triage_threshold", TRIAGE_THRESHOLD)
     sim_thr = db.cfg(conn, "dedupe_similarity", SIM_THRESHOLD)
     self_sp = db.get_self(conn)                       # normalize the owner's own name -> "me"
@@ -274,8 +275,7 @@ def run_for_transcript(conn, tid, verbose=False, marked=False):
             if verbose:
                 print(f"  (dup, skipped) {it.get('action')}")
             continue
-        sp = conn.execute("SELECT id FROM speakers WHERE name=?",
-                          (it.get("speaker"),)).fetchone()
+        sp = conn.execute("SELECT id FROM speakers WHERE id=?", (it["_source_id"],)).fetchone()
         try:
             conf = float(it.get("confidence"))
         except (TypeError, ValueError):
@@ -287,10 +287,10 @@ def run_for_transcript(conn, tid, verbose=False, marked=False):
         recurrence = (it.get("recurrence") or "").strip().lower() or None
         if recurrence in ("none", "null", "no", "false"):
             recurrence = None
-        # Explicit "remember this" capture (ADR-038): the owner deliberately flagged it
-        # ("remind me…", "note to self…"), so trust it - high confidence, never triaged.
-        flagged = marked or bool(EXPLICIT_MARKERS.search(
-            f'{it.get("source_quote") or ""} {it.get("action") or ""}'))
+        # A model-generated action label and an unrelated line in the same clip
+        # must never promote a command spoken in character.
+        flagged = not it["_in_play"] and self_sp is not None and it["_source_id"] == self_sp["id"] and (
+            marked or bool(EXPLICIT_MARKERS.search(it["source_quote"])))
         if flagged and (conf is None or conf < 0.95):
             conf = 0.95
         # Importance (ADR-043): significance, not urgency - drives review order + context
@@ -305,13 +305,15 @@ def run_for_transcript(conn, tid, verbose=False, marked=False):
         # as "suggested" for the Review queue instead of auto-pushed to Google.
         status = ("pending" if kind == "followup" or conf is None or conf >= triage_thr
                   else "suggested")
+        if it["_review"] or playtime.uncertain_hour(due.astimezone(TZ) if due else None, it["source_quote"]):
+            status = "suggested"
         conn.execute(
             "INSERT INTO intents(speaker_id, transcript_id, action, kind, owner, recurrence, "
             "tier, due_at, status, source_quote, confidence, importance) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (sp["id"] if sp else None, tid, it.get("action"), kind, owner, recurrence,
              it.get("tier"), due_iso, status, it.get("source_quote"), conf, importance))
-        stored.append(it)
+        stored.append({k: v for k, v in it.items() if not k.startswith("_")})
         if verbose:
             due_str = due.strftime("%Y-%m-%d %H:%M UTC") if due else "(no time)"
             print(f"  [{it.get('kind')}/{it.get('tier')}] {it.get('action')}  "
@@ -332,6 +334,8 @@ RECENT_MAX_GAP_S = 4 * 3600     # quiet this long → start a fresh "session" no
 def update_recent_context(conn, tid):
     """Maintain a small rolling 'what's been happening' note in meta (ADR-038),
     fed into the next chunk's extraction context. Session-decays after a quiet gap."""
+    if playtime.frame(conn, tid)[1]:
+        return
     convo = conversation_for(tid)
     if not convo.strip():
         return
@@ -375,7 +379,11 @@ def reconcile_for_transcript(conn, tid, verbose=False):
     """Close out open items a new conversation resolves (ADR-032). Tasks/followups
     auto-close (and their Google item is deleted); events are flagged for the user
     to confirm before anything is removed. Returns the list acted on."""
-    open_items = db.open_intents_for_reconcile(conn)
+    turns, playing = playtime.frame(conn, tid)
+    if playing:
+        return []
+    here = {r["id"] for r in conn.execute("SELECT id FROM intents WHERE transcript_id=?", (tid,))}
+    open_items = [r for r in db.open_intents_for_reconcile(conn) if r["id"] not in here]
     if not open_items:
         return []
     listing = "\n".join(
@@ -391,6 +399,8 @@ def reconcile_for_transcript(conn, tid, verbose=False):
     by_id = {r["id"]: r for r in open_items}
     acted = []
     for res in data.get("resolved", []):
+        if not isinstance(res, dict) or playtime.evidence(turns, res.get("evidence")) is None:
+            continue
         item = by_id.get(res.get("id"))
         if not item:
             continue

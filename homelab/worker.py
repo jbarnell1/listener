@@ -68,9 +68,10 @@ def process_audio_file(audio, conn=None, chunk_id=None, marked=False):
                             "AND length(trim(text))>0 LIMIT 1", (tid,)).fetchone()
     if not has_text:                              # no speech - skip LLM intents/tagging (ADR-048)
         return tid
-    intents.reconcile_for_transcript(conn, tid)   # close out items this convo resolved (ADR-032)
     if not conn.execute("SELECT 1 FROM intents WHERE transcript_id=?", (tid,)).fetchone():
         intents.run_for_transcript(conn, tid, marked=marked)  # marked = deliberate capture (ADR-038)
+    # Let scene detection protect existing tasks before reconciling.
+    intents.reconcile_for_transcript(conn, tid)   # close out items this convo resolved (ADR-032)
     intents.update_recent_context(conn, tid)      # rolling context for the next chunk (ADR-038)
     db.mark_speakers_dirty(conn, tid)             # profiles flushed off the hot path (ADR-038)
     tagger.tag_transcript(conn, tid)              # topic tags (ADR-029)

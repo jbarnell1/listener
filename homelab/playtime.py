@@ -17,7 +17,8 @@ PLAY = re.compile(
 CHILD = re.compile(r"\b(?:child|daughter|son|kid|toddler)\b")
 PARTNER = re.compile(r"\b(?:spouse|partner|wife|husband)\b")
 ADDRESS = re.compile(r"\b(?:mommy|daddy|mama|papa|dada)\b")
-EXPLICIT = re.compile(r"\b(?:remind me|note to self|put (?:it|this|that) on my list|don t let me forget)\b")
+EXPLICIT = re.compile(r"\b(?:i (?:need|want) to remind myself|i need to remember|remind me|note to self|"
+                      r"put (?:it|this|that) on my list|don t let me forget)\b")
 COMMIT = re.compile(
     r"\b(?:i (?:will|ll|need to|have to|must|promised|can take|should|am going to)|"
     r"can you|could you|would you|please|remember to|don t forget|we need to|"

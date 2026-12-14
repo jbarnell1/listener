@@ -38,19 +38,20 @@ def test_mixed_turns_and_mark(household, monkeypatch):
     kid = "Please bring the medicine"
     fake = "Remind me to fly to the castle"
     real = "Can you pick up the order after work?"
-    tid = add(c, [(3, "Let's pretend " + kid), (1, fake), (2, real), (1, "Yes, after work")])
+    tid = add(c, [(3, "Let's pretend " + kid), (1, fake), (2, real),
+                  (1, "I need to remember to pick up our grocery order after work")])
 
     def llm(system, user, want):
-        if want == "intents":
-            return {"scene": "mixed", "intents": [candidate(kid), candidate(fake, "Fly"), candidate(real)]}
-        assert want == "decisions" and "Please bring the medicine" not in user
-        return {"decisions": [dict(id=0, basis="play", confidence=.99),
-                              dict(id=1, basis="adult_exchange", confidence=.98)]}
+        if want == "real":
+            assert "castle" not in user
+            return {"real": True, "confidence": .98}
+        return {"decisions": [dict(id=0, basis="self", confidence=.99)]}
 
     monkeypatch.setattr(playtime.llm, "chat_json", llm)
     assert len(intents.run_for_transcript(c, tid, marked=True)) == 1
     row = c.execute("SELECT * FROM intents").fetchone()
-    assert row["speaker_id"] == 2 and row["source_quote"] == real
+    assert row["speaker_id"] == 1 and row["status"] == "suggested"
+    assert not db.unsynced_intents(c)
     assert intents.reconcile_for_transcript(c, tid) == []
     intents.update_recent_context(c, tid)
     assert db.meta_get(c, "recent_context") is None
@@ -101,15 +102,9 @@ def test_conflicting_review_never_syncs(household, monkeypatch):
     tid = add(c, [(3, "Daddy you are the doctor"), (None, q),
                   (1, "Yes, I will pick up the grocery order after work"), (3, "Now the bear is sick")])
 
-    def evaluate(system, user, want):
-        if want == "intents":
-            return dict(scene="play", intents=[candidate(q)])
-        assert "bear" not in user and "owner_confirmed" in user
-        return {"decisions": [{"id": 0, "basis": "play", "confidence": .94}]}
-
-    monkeypatch.setattr(playtime.llm, "chat_json", evaluate)
-    assert len(intents.run_for_transcript(c, tid, marked=True)) == 1
-    assert c.execute("SELECT status FROM intents").fetchone()[0] == "suggested"
+    monkeypatch.setattr(playtime.llm, "chat_json", lambda *a, **k: pytest.fail("unprompted"))
+    assert not intents.run_for_transcript(c, tid, marked=True)
+    assert not c.execute("SELECT * FROM intents").fetchall()
     assert not db.unsynced_intents(c)
 
 
@@ -127,3 +122,54 @@ def test_ambiguous_four_does_not_sync_at_four_am():
     assert not playtime.uncertain_hour(datetime(2027, 1, 2, 16), "Pick up the order tomorrow at four")
     assert not playtime.uncertain_hour(datetime(2027, 1, 2, 4), "Catch the 4 a.m. bus")
     assert not playtime.uncertain_hour(None, "Call the school")
+
+
+@pytest.mark.parametrize("speaker,words", [
+    (1, "I will pick up a prescription after work"),
+    (2, "Remind me to collect my order"),
+    (None, "I need to remind myself to get groceries"),
+    (3, "I need to remember to get the dog"),
+    (1, "She said remind me to buy the milk"),
+    (1, "Remind me to call the dog sitter. Never mind."),
+    (1, "I need to remember my password tomorrow"),
+    (1, "Remind me to take the toy to the castle"),
+])
+def test_no_tasks_without_a_deliberate_command(household, monkeypatch, speaker, words):
+    c = household
+    tid = add(c, [(3, "Let's pretend"), (speaker, words)])
+    monkeypatch.setattr(playtime.llm, "chat_json", lambda *a, **k: pytest.fail("unexpected model call"))
+    assert not intents.run_for_transcript(c, tid, marked=True)
+    assert not db.unsynced_intents(c)
+
+
+@pytest.mark.parametrize("cue", ["I need to remember to", "I need to remind myself to",
+                                  "Remind me to", "Note to self:", "I need to remember"])
+def test_one_real_command_only(household, monkeypatch, cue):
+    c = household
+    tid = add(c, [(1, cue + " pick up the order. Call someone else.")])
+
+    def evaluate(system, user, want):
+        if want == "real":
+            assert "someone else" not in user
+            return dict(real=True, confidence=.99, action="unspoken", recurrence="daily")
+        return {"decisions": [dict(id=0, basis="self", confidence=.99)]}
+
+    monkeypatch.setattr(playtime.llm, "chat_json", evaluate)
+    assert len(intents.run_for_transcript(c, tid)) == 1
+    assert not intents.run_for_transcript(c, tid)
+    [result] = db.unsynced_intents(c)
+    assert result["kind"] == "task" and result["action"] == "pick up the order"
+    assert not result["recurrence"] and not result["due_at"]
+
+
+def test_voice_memory_is_a_pointer_not_a_task(household, monkeypatch):
+    c = household
+    monkeypatch.setattr(playtime.llm, "chat_json", lambda *a, **k: pytest.fail("unexpected model call"))
+    for i, lines in enumerate([[(1, "Save a memory: A bright moon. Other details.")],
+                               [(1, "I need to remember that Robin likes jazz")],
+                               [(1, "Save a preference: green"), (None, "Not mine")]]):
+        assert not intents.run_for_transcript(c, add(c, lines, i))
+    got = c.execute("SELECT kind,substr(text,start_char+1,chars) FROM voice_memories "
+                    "JOIN segments ON segments.id=segment_id ORDER BY segment_id")
+    assert [tuple(x) for x in got] == [("moment", "A bright moon"), ("preference", "Robin likes jazz")]
+    assert not db.unsynced_intents(c)

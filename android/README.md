@@ -1,0 +1,87 @@
+# Listener for Android
+
+This optional microphone client works with the existing homelab ingest endpoint (ADR-058).
+Android 12 or newer. No account, analytics SDK, Bluetooth peripheral or vendor speech service
+is needed. Android chooses the active microphone, so check the input if a headset is attached.
+
+## First session
+
+1. Install a signed APK. Open **Battery trial** to check capture without pairing.
+   Grant microphone and notification permissions. Get permission from everyone present.
+   You can lock the screen. The trial counts sound clips and discards them in memory.
+   It ends after one hour or at 20% battery. Previously queued uploads can still run.
+2. For regular sessions, open the private Listener dashboard in your phone browser.
+   In **Settings → Device keys** give this phone its own unused ID such as
+   `phone-01` and choose **Issue key**. Copy the one-time key directly into **Connect**.
+   Enter the same ID and HTTPS dashboard base URL with the proxy prefix if applicable,
+   for example `https://example.org/listener`. Do not include a page such as /settings.
+   An explicit HTTPS URL ending in /ingest also works. Revoke a lost phone in Settings.
+3. Tap **Start**. Speak an invented reminder with **Remember** and pause. The mark flags
+   the current clip and holds capture open for 15 seconds. Use **Sync now** on unmetered
+   Wi-Fi. Check the queue status and dashboard transcript before relying on capture.
+   Pairing saves values locally. The server authenticates the first upload.
+4. Pause from the app, notification or optional Quick Settings tile (edit
+   Quick Settings to add Listener). Pause closes the clip and turns the microphone off.
+   Start again from the visible app for a fresh session. There is no automatic restart.
+   Android may interrupt listening during calls or when another app takes the mic.
+   A regular session ends after 12 hours, at 20% battery or when storage is low.
+
+## Power and recording quality
+
+Compare a one-hour screen-off trial while unplugged with a similar idle hour. Subtract
+the idle percentage-point drop from the trial drop. This estimates the capture overhead.
+Repeat with a normal session for encryption and upload costs. Battery percentages are coarse
+and include everything on the phone. The app holds a partial wake lock during capture.
+A trial cannot predict power consumption in noisy places or the cost of uploading.
+
+Compare a short phrase with names and times in your usual pocket and on a table.
+An energy gate requires two consecutive loud 100 ms frames. It keeps up to a second
+of recent audio, closes after 3 seconds of quiet, and caps clips at 90 seconds.
+It can miss quiet speech or record music, traffic or other voices. The gate is not a
+privacy filter. Pause before sensitive situations. Force-stopping loses an unfinished clip.
+
+## Storage and delivery
+
+Each 16 kHz mono PCM WAV uses about 1.9 MB per recorded minute. Finalized clips and
+connection settings are encrypted with an Android Keystore AES-GCM key in no-backup
+storage. Capture stops at about 512 MiB queued or below 64 MiB free. Connection → Clear
+queue permanently drops unsent audio. A request already in progress may finish.
+Changing server or device ID requires an empty queue. You can replace the key in place.
+
+Android schedules batches after five minutes with unmetered Wi-Fi and sufficient battery.
+Sync now requests an earlier run under the same constraints. Keep your VPN connected if
+needed. Check that the network reports unmetered Wi-Fi. Reopen the app after a reboot
+to reschedule pending uploads. Sync can continue after pausing. Only a successful signed
+request with a positive server acknowledgement removes a clip automatically.
+A lost acknowledgement can cause a duplicate. The existing API uses upload time for
+ts_start. Offline clips can therefore appear later on the dashboard. X-Seq carries the
+clip completion time in epoch milliseconds. Existing server retention, Google sync,
+email and other integrations still apply. Review those settings before enabling capture.
+The Android app sends no audio to an LLM or third-party transcription endpoint.
+
+## Build and test
+
+Use JDK 17 or newer, Android SDK 36 and the checked-in Gradle wrapper from this directory.
+
+```sh
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w org.listener.capture.test/org.listener.capture.VaultCheck
+```
+
+The device check uses invented data in a temporary cache directory and requires no
+microphone. Use a disposable emulator. For a private release, run `./gradlew assembleRelease`,
+then sign the unsigned APK with Android build-tools apksigner. Keep your signing key
+outside the repository. Install upgrades signed with the same key.
+
+
+For a full localhost upload check, install both test builds above on a disposable emulator,
+put adb on PATH and run the following from the repository root in the homelab web test
+environment. Use the emulator serial from `adb devices`. Port 18346 must be free. The
+fixture uses an isolated database, temporary TLS certificate and synthetic audio. It never
+starts the worker, transcription or sync services.
+
+```sh
+python android/test_ingest_emulator.py emulator-5554
+```

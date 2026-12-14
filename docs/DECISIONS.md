@@ -5,6 +5,12 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-058 - Optional Android capture client
+**2026-12-14.** Supersedes the phone-only-as-browser part of ADR-005 and ADR-027.
+An optional native microphone foreground service supports screen-off sessions with visible controls
+and a battery trial, while reusing the signed ingest endpoint and existing PC pipeline. The board
+still works independently, and the PWA remains the dashboard.
+
 ### ADR-057 - Share-ready: AGPL-3.0, household values out of the tree, CI
 **2026-11-14.** The repository is public and about to be posted, so it has to be usable and
 safe for strangers. **License:** GNU AGPL v3.0 for the firmware, server code and docs

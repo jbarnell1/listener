@@ -76,12 +76,14 @@ flowchart TB
     S -. "optional, off by default" .-> OUT["Google Calendar / Tasks<br>nightly email"]
 ```
 
+An [Android phone](android/README.md) can also send clips directly to the same server (ADR-058).
+
 1. **Wearable.** The board samples a digital microphone continuously. When it hears speech it
    writes compressed audio to on-board NAND flash. Steady noise (fans, road noise) is dropped
    on the device.
 2. **Sync.** About every 30 minutes, or straight away after a REC press, the board switches
    Wi-Fi on, posts its buffered chunks to the server and switches Wi-Fi off. Each request is
-   signed with a per-device HMAC key. There is no phone app: at home the board talks to the
+   signed with a per-device HMAC key. At home the board talks to the
    server directly, and away from home it can use a phone hotspot and a public HTTPS address
    that exposes only the upload endpoints.
 3. **Transcription.** A worker on the server drains the queue: ffmpeg, WhisperX (faster-whisper
@@ -298,7 +300,7 @@ constants at the top of the sketch.
 | [`docs/homelab/PIPELINE.md`](docs/homelab/PIPELINE.md) | Pipeline stages and the data model |
 | [`docs/homelab/SCHEDULING.md`](docs/homelab/SCHEDULING.md) | How reminders and the nightly brief are timed |
 | [`docs/FIELD-TUNING.md`](docs/FIELD-TUNING.md) | A first-week playbook for tuning against real audio |
-| [`docs/phone/CLIENT-OVERVIEW.md`](docs/phone/CLIENT-OVERVIEW.md) | Why there is no phone app, and what the phone does instead |
+| [`docs/phone/CLIENT-OVERVIEW.md`](docs/phone/CLIENT-OVERVIEW.md) | Optional Android capture and dashboard access |
 
 **Project**
 

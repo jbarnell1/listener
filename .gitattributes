@@ -1,4 +1,6 @@
 # Shell scripts MUST stay LF - CRLF breaks the shebang (`bad interpreter`) in WSL.
 *.sh text eol=lf
+android/gradlew text eol=lf
+*.bat text eol=crlf
 # Keep Python LF too (consistency across the WSL pipeline).
 *.py text eol=lf

@@ -8,7 +8,7 @@ is needed. Android chooses the active microphone, so check the input if a headse
 
 1. Install a signed APK. Open **Battery trial** to check capture without pairing.
    Grant microphone and notification permissions. Get permission from everyone present.
-   You can lock the screen. The trial counts sound clips and discards them in memory.
+   You can lock the screen. The trial counts speech clips and discards them in memory.
    It ends after one hour or at 20% battery. Previously queued uploads can still run.
 2. For regular sessions, open the private Listener dashboard in your phone browser.
    In **Settings → Device keys** give this phone its own unused ID such as
@@ -22,8 +22,12 @@ is needed. Android chooses the active microphone, so check the input if a headse
    Pairing saves values locally. The server authenticates the first upload.
 4. Pause from the app, notification or optional Quick Settings tile (edit
    Quick Settings to add Listener). Pause closes the clip and turns the microphone off.
-   Start again from the visible app for a fresh session. There is no automatic restart.
-   Android may interrupt listening during calls or when another app takes the mic.
+   Start again from the visible app after a manual pause. During an active session,
+   Android-reported media playback and call mode temporarily release the mic.
+   Listener waits through a silenced stream when another recorder has priority.
+   The notification shows the interruption and the service resumes automatically
+   when Android clears it. Pause during a hold to prevent resumption. Short or
+   unreported playback and speech from external speakers can still be captured.
    A regular session ends after 12 hours, at 20% battery or when storage is low.
 
 ## Power and recording quality
@@ -31,12 +35,18 @@ is needed. Android chooses the active microphone, so check the input if a headse
 Compare a one-hour screen-off trial while unplugged with a similar idle hour. Subtract
 the idle percentage-point drop from the trial drop. This estimates the capture overhead.
 Repeat with a normal session for encryption and upload costs. Battery percentages are coarse
-and include everything on the phone. The app holds a partial wake lock during capture.
+and include everything on the phone. Android manages capture power. Listener uses
+half-second blocking reads and no separate app wake lock. Mic sampling still costs power.
 A trial cannot predict power consumption in noisy places or the cost of uploading.
 
 Compare a short phrase with names and times in your usual pocket and on a table.
-An energy gate requires two consecutive loud 100 ms frames. It keeps up to a second
-of recent audio, closes after 3 seconds of quiet, and caps clips at 90 seconds.
+A quiet and steady-noise check screens 100 ms frames, then a local WebRTC detector
+votes on 20 ms windows. Two consecutive speech decisions open a clip with up to a
+second of recent audio. Pauses below 1.6 seconds stay intact. Longer gaps retain
+0.4 seconds of tail. Clips are capped at 90 seconds. Remember bypasses the gate.
+The session summary shows selected time (including lead-in, pauses and marks) and
+the fraction of analyzed audio filtered out. Media holds are excluded. A trial
+calculates both figures without encoding or saving audio. See ADR-059.
 It can miss quiet speech or record music, traffic or other voices. The gate is not a
 privacy filter. Pause before sensitive situations. Force-stopping loses an unfinished clip.
 
@@ -85,3 +95,12 @@ starts the worker, transcription or sync services.
 ```sh
 python android/test_ingest_emulator.py emulator-5554
 ```
+
+### Optional detector and playback checks
+
+The instrumentation check runs a synthetic silence, hum and hiss fixture. To include
+speech, copy a locally synthesized mono 16 kHz signed 16-bit little-endian raw file
+into the disposable debug app's cache as `test.pcm`. Keep the file out of Git.
+On a disposable emulator started with `-no-audio`, grant the debug app microphone
+and notification permissions and pass `-e playback yes` to the instrumentation
+command above to exercise a media hold, automatic resumption and manual pause.

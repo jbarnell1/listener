@@ -11,9 +11,11 @@ import java.util.Random;
 /** Uses an isolated cache directory. Never touches a paired installation. */
 public final class VaultCheck extends Instrumentation {
     private String testCert;
+    private boolean playback;
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         testCert = arguments.getString("loopbackCert");
+        playback = "yes".equals(arguments.getString("playback"));
         start();
     }
 
@@ -38,12 +40,46 @@ public final class VaultCheck extends Instrumentation {
                 throw new AssertionError("No acknowledgement");
         });
         gate.remember();
-        gate.push(new short[Segmenter.FRAME]);
+        gate.push(new short[Segmenter.FRAME], false);
         gate.flush();
     }
+    private String checkSpeech() throws Exception {
+        // Reproducible noise mix. An optional generated voice goes in the debug app cache.
+        File speech = new File(getTargetContext().getCacheDir(), "test.pcm");
+        byte[] pcm = speech.isFile() ? Files.readAllBytes(speech.toPath()) : new byte[0];
+        java.nio.ShortBuffer words = java.nio.ByteBuffer.wrap(pcm)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer();
+        int wordFrames = words.remaining() / Segmenter.FRAME;
+        short[] frame = new short[Segmenter.FRAME];
+        Segmenter trial = new Segmenter(null);
+        Random noise = new Random(42);
+        try (SpeechDetector detector = new SpeechDetector()) {
+            for (int i = 0; i < 300; i++) {
+                for (int k = 0; k < frame.length; k++) {
+                    double hum = Math.sin(k * 2 * Math.PI * 120 / Segmenter.RATE);
+                    frame[k] = (short) (i < 100 ? 0 : i < 200 ? 1400 * hum : noise.nextInt(2001) - 1000);
+                }
+                trial.push(frame, detector.speech(frame));
+            }
+            trial.interrupt();
+            if (trial.selected() > 10) throw new AssertionError("Noise passed: " + trial.selected());
+            int noiseFrames = trial.selected();
+            for (int i = 0; i < wordFrames; i++) {
+                words.get(frame);
+                trial.push(frame, detector.speech(frame));
+            }
+            trial.flush();
+            int voice = trial.selected() - noiseFrames;
+            if (wordFrames > 0 && voice < wordFrames * .70) throw new AssertionError("Speech lost: " + voice);
+            return "Noise " + noiseFrames + "/300, voice " + voice + "/" + wordFrames + " (100 ms frames)";
+        }
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            result.putString("detector", checkSpeech());
+            if (playback) result.putString("playback", PlaybackCheck.run(this));
             File temp = Files.createTempDirectory(getTargetContext().getCacheDir().toPath(), "fixture").toFile();
             Vault v = new Vault(new android.content.ContextWrapper(getTargetContext()) {
                 @Override public File getNoBackupFilesDir() { return temp; }

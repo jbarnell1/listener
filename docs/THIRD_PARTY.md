@@ -14,6 +14,13 @@ Nothing else from another project is copied into the repository. `homelab/reflec
 independent implementation of the "reflection" idea from the Generative Agents paper (Park et
 al., 2023); no code was taken from it.
 
+## Android capture
+
+The APK includes the [Android VAD WebRTC module](https://central.sonatype.com/artifact/com.cloudflare.realtimekit.android-vad/webrtc/2.0.10-cf.2)
+(MIT) and its native WebRTC detector (BSD). See the
+[packaged notices](../android/app/src/main/assets/notices/) and ADR-059.
+Detection runs locally.
+
 ## Installed by you (Python packages)
 
 Declared in `homelab/requirements*.txt` and installed from PyPI. Check each project for the

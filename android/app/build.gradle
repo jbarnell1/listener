@@ -7,8 +7,8 @@ android {
         applicationId 'org.listener.capture'
         minSdk 31
         targetSdk 36
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
         testInstrumentationRunner 'org.listener.capture.VaultCheck'
     }
     compileOptions {
@@ -18,5 +18,6 @@ android {
 }
 
 dependencies {
+    implementation 'com.cloudflare.realtimekit.android-vad:webrtc:2.0.10-cf.2'
     testImplementation 'junit:junit:4.13.2'
 }

@@ -10,10 +10,11 @@ import android.os.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class CaptureService extends Service {
-    static volatile boolean active, trial;
+    static volatile boolean active, trial, capturing;
+    static volatile int analyzed, selected;
     static volatile long start;
     static volatile int clips, initial;
-    static volatile String state;
+    static volatile String state, waiting;
     private static final String CHANNEL = "capture";
     private final AtomicBoolean remember = new AtomicBoolean();
     private volatile String stopReason;
@@ -39,12 +40,12 @@ public final class CaptureService extends Service {
         Notification.Builder note = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.wave).setOngoing(true).setOnlyAlertOnce(true)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-                .setContentTitle(trial ? "Listener · Battery trial" : "Listener · Microphone on")
-                .setContentText(trial ? "Trial audio is discarded" : "Recording sound for your homelab")
+                .setContentTitle(waiting != null ? "Listener · Waiting" : trial ? "Listener · Battery trial" : "Listener · Microphone on")
+                .setContentText(waiting != null ? waiting + " · Auto-resume on" : trial ? "Trial audio is discarded" : "Filtering for speech on this phone")
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                         PendingIntent.FLAG_IMMUTABLE))
                 .addAction(action("Pause", "pause"));
-        if (!trial) note.addAction(action("Remember", "mark"));
+        if (!trial && waiting == null) note.addAction(action("Remember", "mark"));
         return note.addAction(action("Stop", "stop")).build();
     }
 
@@ -58,7 +59,7 @@ public final class CaptureService extends Service {
         if (active) {
             if ("pause".equals(command)) stopReason = "Paused";
             if ("stop".equals(command)) stopReason = "Session ended";
-            if ("mark".equals(command) && !trial) remember.set(true);
+            if ("mark".equals(command) && !trial && waiting == null) remember.set(true);
             return START_NOT_STICKY;
         }
         if (!"start".equals(command) && !"trial".equals(command)) {
@@ -71,7 +72,9 @@ public final class CaptureService extends Service {
                 NotificationManager.IMPORTANCE_LOW));
         trial = "trial".equals(command);
         initial = battery(this);
-        clips = 0;
+        clips = analyzed = selected = 0;
+        capturing = false;
+        waiting = null;
         start = SystemClock.elapsedRealtime();
         stopReason = null;
         remember.set(false);
@@ -90,66 +93,147 @@ public final class CaptureService extends Service {
         return START_NOT_STICKY;
     }
 
+    private void waitingFor(String reason) {
+        if (java.util.Objects.equals(waiting, reason)) return;
+        waiting = reason;
+        notices.notify(7, notification());
+    }
+
+    private void checkLimits(long limit) {
+        if (stopReason != null) return;
+        if (SystemClock.elapsedRealtime() - start >= limit)
+            stopReason = trial ? "Trial complete" : "12-hour limit reached";
+        else if (battery(this) <= 20) stopReason = "Stopped at 20% battery";
+        else if (!visibleControls()) stopReason = "Notifications disabled";
+        else if (notices.getActiveNotifications().length == 0) stopReason = "Controls dismissed";
+    }
+
     @SuppressLint("MissingPermission") // Checked before starting the foreground service.
     private void record() {
         long limit = (trial ? 1 : 12) * 3600_000L;
         Vault vault = new Vault(this);
-        PowerManager.WakeLock wake = getSystemService(PowerManager.class)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Listener:Capture");
         AudioRecord mic = null;
-        try {
+        // Android manages capture power while AudioRecord is active.
+        try (SpeechDetector detector = new SpeechDetector()) {
             if (initial <= 20) { stopReason = "Battery at or below 20%"; return; }
             if (!trial && (!vault.paired() || vault.full())) {
                 stopReason = "Check pairing or free space";
                 return;
             }
-            wake.acquire(limit + 30_000);
             int min = AudioRecord.getMinBufferSize(Segmenter.RATE, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT);
-            mic = new AudioRecord(MediaRecorder.AudioSource.MIC, Segmenter.RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 64_000));
-            Segmenter gate = new Segmenter((audio, marked) -> {
-                if (!trial) {
-                    vault.enqueue(audio, marked);
-                    SyncJob.schedule(this, false);
-                    if (vault.full()) stopReason = "Storage limit reached";
-                }
-                clips++;
+            AudioManager audioManager = getSystemService(AudioManager.class);
+            Segmenter gate = new Segmenter(trial ? null : (audio, marked) -> {
+                vault.enqueue(audio, marked);
+                SyncJob.schedule(this, false);
+                if (vault.full()) stopReason = "Storage limit reached";
             });
             short[] frame = new short[Segmenter.FRAME];
-            mic.startRecording();
-            if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException();
-            int frames = 0, used = 0;
+            // Fewer blocking read calls while listening. Keep responsive 100 ms detector frames.
+            short[] batch = new short[5 * frame.length];
+            int frames = 0, used = 0, errors = 0;
+            long nextCheck = start + 10000, retryAfter = 0;
+            boolean interrupted = false;
             while (stopReason == null) {
-                int count = mic.read(frame, used, frame.length - used);
-                if (count <= 0) { stopReason = "Microphone interrupted"; break; }
-                used += count;
-                if (used < frame.length) continue;
-                used = 0;
-                if (remember.getAndSet(false)) gate.remember();
-                gate.push(frame);
-                if (++frames % 10 == 0) {
+                long now = SystemClock.elapsedRealtime();
+                if (now >= nextCheck) {
+                    checkLimits(limit);
+                    nextCheck = now + 10000;
+                    if (stopReason != null) break;
+                }
+                if (mic == null && now < retryAfter) {
+                    Thread.sleep(400);
+                    continue;
+                }
+                // Check both before acquiring the mic and after each read. Drop the
+                // whole in-flight batch if playback or a competing recorder starts.
+                String reason = null;
+                boolean keepStream = false;
+                if (mic != null) {
+                    int n = mic.read(batch, used, batch.length - used);
+                    if (stopReason != null) break;
+                    if (n <= 0) reason = "Mic unavailable";
+                    else used += n;
+                }
+                if (audioManager.getMode() != AudioManager.MODE_NORMAL) reason = "Call in progress";
+                else if (audioManager.isMusicActive()) reason = "Media playing";
+                else if (reason == null && mic != null) {
                     AudioRecordingConfiguration cfg = mic.getActiveRecordingConfiguration();
-                    if (cfg != null && cfg.isClientSilenced()) stopReason = "Microphone interrupted";
-                    if (SystemClock.elapsedRealtime() - start >= limit)
-                        stopReason = trial ? "Trial complete" : "12-hour limit reached";
-                    if (frames % 100 == 0) {
-                        if (battery(this) <= 20) stopReason = "Stopped at 20% battery";
-                        if (!visibleControls()) stopReason = "Notifications disabled";
-                        if (notices.getActiveNotifications().length == 0) stopReason = "Controls dismissed";
+                    if (cfg != null && cfg.isClientSilenced()) {
+                        // Retain the silenced stream so restarting AudioRecord doesn't
+                        // steal the microphone back from dictation.
+                        reason = "Mic in use";
+                        keepStream = true;
                     }
                 }
+                if (reason != null) {
+                    if (!keepStream && mic != null) {
+                        mic.release();
+                        mic = null;
+                    }
+                    if (!interrupted) {
+                        gate.interrupt();
+                        updateStats(gate, frames);
+                        interrupted = true;
+                    }
+                    used = 0;
+                    remember.set(false);
+                    waitingFor(reason);
+                    if ("Mic unavailable".equals(reason) && ++errors >= 4) {
+                        stopReason = "Microphone unavailable";
+                        break;
+                    }
+                    retryAfter = SystemClock.elapsedRealtime() + 2000;
+                    continue;
+                }
+                if (mic == null) {
+                    mic = new AudioRecord(MediaRecorder.AudioSource.MIC, Segmenter.RATE,
+                            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, 64000));
+                    if (mic.getState() == AudioRecord.STATE_INITIALIZED) {
+                        try { mic.startRecording(); } catch (IllegalStateException ignored) { /* retry below */ }
+                    }
+                    if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                        mic.release();
+                        mic = null;
+                        if (++errors >= 4) { stopReason = "Microphone unavailable"; break; }
+                        waitingFor("Mic unavailable");
+                        retryAfter = SystemClock.elapsedRealtime() + 2000;
+                    }
+                    continue;
+                }
+                if (used < batch.length) continue;
+                used = 0;
+                errors = 0;
+                if (interrupted) {
+                    // Exclude a mixed batch when the other app releases its microphone.
+                    interrupted = false;
+                    waitingFor(null);
+                    continue;
+                }
+                waitingFor(null);
+                for (int offset = 0; offset < batch.length && stopReason == null; offset += frame.length) {
+                    System.arraycopy(batch, offset, frame, 0, frame.length);
+                    if (remember.getAndSet(false)) gate.remember();
+                    gate.push(frame, detector.speech(frame));
+                    frames++;
+                }
+                updateStats(gate, frames);
             }
-            mic.stop();
+            if (mic != null) mic.stop();
             gate.flush();
+            updateStats(gate, frames);
+        } catch (LinkageError e) {
+            stopReason = "Speech detector unavailable";
         } catch (Exception e) {
             stopReason = "Interrupted. Check microphone and storage.";
         } finally {
             if (mic != null) mic.release();
-            if (wake.isHeld()) wake.release();
+            capturing = false;
+            waiting = null;
             long elapsed = SystemClock.elapsedRealtime() - start;
             int end = battery(this);
             prefs.edit().putLong("elapsed", elapsed).putInt("initial", initial).putInt("end", end)
+                    .putInt("analyzed", analyzed).putInt("selected", selected)
                     .putInt("clips", clips).putString("state", stopReason).putBoolean("trial", trial).apply();
             if (!trial) SyncJob.schedule(this, false);
             new Handler(getMainLooper()).post(() -> {
@@ -159,6 +243,13 @@ public final class CaptureService extends Service {
                 stopSelf();
             });
         }
+    }
+
+    private static void updateStats(Segmenter gate, int frames) {
+        capturing = gate.capturing();
+        analyzed = frames;
+        selected = gate.selected();
+        clips = gate.clips();
     }
 
     @Override public void onDestroy() {

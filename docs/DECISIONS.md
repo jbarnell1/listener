@@ -5,6 +5,12 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-059 - Local speech gating and temporary audio interruptions
+**2026-12-14.** Refines ADR-058. A quiet and modulation check inspired by ADR-053 gates
+WebRTC voice activity detection to reduce noise uploads while retaining a short lead-in.
+Android manages capture power. Media playback and competing recorders suspend selection
+within an active session so switching apps does not require a manual restart.
+
 ### ADR-058 - Optional Android capture client
 **2026-12-14.** Supersedes the phone-only-as-browser part of ADR-005 and ADR-027.
 An optional native microphone foreground service supports screen-off sessions with visible controls

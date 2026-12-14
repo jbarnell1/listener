@@ -16,7 +16,7 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity {
     private static final int PAPER = 0xfff6f6ef, PINE = 0xff123e36, MINT = 0xffb7f2ce,
             GRAY = 0xff546962, INK = 0xff142f28, CLOUD = 0xffdcebe2;
-    private TextView mode, heading, desc, clock, change, count, last, queue, info, badge;
+    private TextView mode, heading, desc, clock, change, count, last, queue, info, badge, filtered;
     private Button primary, secondary, sync, setup;
     private Vault vault;
     private SharedPreferences prefs;
@@ -133,7 +133,9 @@ public final class MainActivity extends Activity {
         clock = stat(stats, "Duration");
         change = stat(stats, "Phone battery");
         count = stat(stats, "Clips");
-        info = text(page, "", 13, GRAY, 10);
+        filtered = text(page, "", 14, PINE, 10);
+        strong(filtered);
+        info = text(page, "", 13, GRAY, 8);
 
         LinearLayout connection = box(page, false, 20);
         connection.setPadding(dp(18), dp(18), dp(18), dp(18));
@@ -147,7 +149,7 @@ public final class MainActivity extends Activity {
             toast("Sync requested on unmetered Wi-Fi");
         });
         text(page, "Only record with everyone’s permission. Pause before private conversations. "
-                + "Loud background sound can trigger capture.", 13, GRAY, 18);
+                + "TV voices and some noise can still trigger capture.", 13, GRAY, 18);
         setContentView(scroll);
     }
 
@@ -160,14 +162,18 @@ public final class MainActivity extends Activity {
             int percent = CaptureService.battery(MainActivity.this);
             badge.setText("Battery  " + percent + "%");
             String reason = CaptureService.state != null ? CaptureService.state : prefs.getString("state", "");
-            mode.setText(live ? "MIC ON" : "MIC OFF");
-            heading.setText(live ? (test ? "Battery trial" : "Listening") :
+            String waiting = live ? CaptureService.waiting : null;
+            mode.setText(waiting != null ? "AUTO-RESUME" : live ? "MIC ON" : "MIC OFF");
+            heading.setText(waiting != null ? waiting : live ? (test ? "Battery trial" :
+                    CaptureService.capturing ? "Capturing speech" : "Listening") :
                     ("Paused".equals(reason) ? "Paused" : paired ? "Ready to listen" : "Start here"));
-            desc.setText(live ? test ? "Trial audio is discarded. This trial ends after an hour."
-                    : "Clips are encrypted here and sent to your server on Wi-Fi."
+            desc.setText(waiting != null ? "Skipping audio. Listener will resume automatically. Tap Pause to keep it off."
+                    : live ? test ? "Trial audio is discarded. This trial ends after an hour."
+                    : "Speech detection runs here. Clips sync over Wi-Fi. Media playback pauses capture."
                     : paired ? "Start a new session or run a one-hour trial without saving new audio."
                     : "Connect your server or try the microphone for an hour without saving audio.");
             primary.setText(live ? "Pause" : paired ? "Start" : "Connect");
+            secondary.setVisibility(waiting != null && !test ? View.GONE : View.VISIBLE);
             secondary.setText(live ? test ? "End trial" : "Remember" : "Battery trial");
             last.setText(live ? "This session" : reason.isEmpty() ? "Session summary" : reason);
             clock.setText(String.format(Locale.ROOT, "%d:%02d:%02d", secs/3600, secs/60%60, secs%60));
@@ -175,6 +181,11 @@ public final class MainActivity extends Activity {
             int end = live ? percent : prefs.getInt("end", 0);
             change.setText(begin < 0 ? "–" : begin + "→" + end + "%");
             count.setText(String.valueOf(live ? CaptureService.clips : prefs.getInt("clips", 0)));
+            int scanned = live ? CaptureService.analyzed : prefs.getInt("analyzed", 0);
+            int kept = live ? CaptureService.selected : prefs.getInt("selected", 0);
+            filtered.setText(scanned == 0 ? "On-device speech detection" : String.format(Locale.ROOT,
+                    "%.1f s %s  ·  %.0f%% filtered out", kept / 10.0,
+                    test ? "would be kept" : "selected", 100.0 * (scanned - kept) / scanned));
             info.setText((test ? "Trial clips are discarded. " : "") +
                     "Battery includes all phone use. Recording stops at 20% or after " +
                     (live && test ? "1 hour." : "12 hours."));
@@ -211,7 +222,7 @@ public final class MainActivity extends Activity {
         if (!prefs.getBoolean("consent", false)) {
             new AlertDialog.Builder(this).setTitle("Before turning on the mic")
                     .setMessage("Get permission from everyone present. A battery trial discards new audio. "
-                            + "A regular session sends sound clips to your server, where configured integrations may share extracted information.")
+                            + "Listening resumes after media or mic interruptions. A regular session sends speech clips to your server, where configured integrations may share extracted information.")
                     .setPositiveButton("I understand", (d, n) -> {
                         prefs.edit().putBoolean("consent", true).apply();
                         permissions();

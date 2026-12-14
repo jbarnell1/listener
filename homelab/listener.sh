@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# With a cutover marker, a missing relay must never restart the old database writer.
+if [ -f "$HOME/.listener-cutover/live" ] || [ -f "$HOME/.listener-cutover/hold" ]; then
+  exec bash "$HOME/.listener-cutover/relay/relay.sh" "$@"
+fi
 # Listener dashboard + MCP control.  Usage: listener [up|down|restart|status|logs]
 # Default (no arg) = up.  Launches uvicorn DETACHED (setsid) so it survives the
 # terminal/SSH session closing; the app's lifespan auto-starts the MCP server.

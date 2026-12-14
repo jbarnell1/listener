@@ -23,3 +23,18 @@ python -m uvicorn asr_node:app --host 127.0.0.1 --port 18765 --no-access-log
 Put the loopback endpoint behind tailnet-only HTTPS. Authorize only the app host. There is no database, queue, account sync or speaker enrollment on this node. It processes a single authenticated, size-limited 16 kHz mono PCM WAV in memory and rejects concurrent requests. Keep the model local. Verify a synthetic clip first. Then put a copy of the shared token in private/home/asr.key on the app host and set LISTENER_ASR_TOKEN_FILE=/home/listener/asr.key, LISTENER_ASR_URL to the private node origin and LISTENER_ASR_MODEL=small.en in private/app.env. Recreate the app container. This route handles transcription only. Diarization and chat still use the shared gateway. Unavailable nodes defer work. No automatic cloud or secondary-host fallback. Remove both ASR override settings to intentionally return transcription to the shared gateway.
 
 A pending queue is subject to the existing audio retention window. Monitor the oldest pending timestamp during outages. Word timestamps differ from WhisperX forced alignment. Review a representative sample for speech recognition and speaker accuracy before enabling automatic calendar writes.
+
+### Windows worker
+
+Use a private directory outside the repository. Allow only the worker account and system administrators to read it. Copy asr_node.py, windows_asr.py, and requirements-asr.txt there. Create a Python 3.12 venv named .venv in that folder, then install the pinned requirements. The launcher loads the CUDA libraries from the venv in this process only. No system CUDA PATH edits are necessary.
+
+Place the trusted CTranslate2 model under small.en alongside the launcher, or set ASR_MODEL_DIR to the absolute model directory. Match LISTENER_ASR_MODEL on the application host. The node always uses its configured model. Store the separate application token in asr.key. Keep both the key and any test audio outside source control.
+
+For an offline benchmark, place a synthetic test.wav (16 kHz mono PCM16) in the directory. Run these in order, checking that all three test runs produced the expected number of words.
+
+```powershell
+.\.venv\Scripts\python.exe windows_asr.py --test
+.\.venv\Scripts\python.exe windows_asr.py
+```
+
+For unattended use, run the second command as a limited Windows startup task with absolute paths, the worker directory as working directory and no execution time limit. The server binds to 127.0.0.1:18765. Confirm an unauthenticated POST returns 403 before publishing through private HTTPS. Limit the tailnet grant to the application host and this one port. Tailscale HTTPS certificates can disclose the device DNS name in public certificate transparency logs. Verify a synthetic request from the actual application container before switching the production route. When decommissioning, remove the route, stop and disable the task, then retire the token on both sides.

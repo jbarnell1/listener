@@ -183,8 +183,9 @@ def process_audio(audio, model="large-v3", chunk_id=None, verbose=False):
     for w in words:
         t = turn_of_word(w, turns) or {}
         name, sid = t.get("name", "?"), t.get("speaker_id")
-        if not blocks or blocks[-1]["name"] != name:
-            blocks.append({"name": name, "sid": sid, "start": w["start"], "words": []})
+        if not blocks or blocks[-1]["name"] != name or blocks[-1]["track"] != t.get("speaker"):
+            blocks.append({"name": name, "sid": sid, "track": t.get("speaker"),
+                           "evidence": t.get("evidence"), "start": w["start"], "words": []})
         blocks[-1]["words"].append(w["word"])
         blocks[-1]["end"] = w["end"]
 
@@ -197,6 +198,8 @@ def process_audio(audio, model="large-v3", chunk_id=None, verbose=False):
         text = " ".join(b["words"]).replace("  ", " ").strip()
         cur.execute("INSERT INTO segments(transcript_id, speaker_id, t_start, t_end, text)"
                     " VALUES (?,?,?,?,?)", (tid, b["sid"], b["start"], b["end"], text))
+        if b["evidence"]:
+            cur.execute("INSERT INTO ear_scores VALUES(?,?,?,?,?)", (cur.lastrowid, *b["evidence"]))
         if verbose:
             print(f"\n{b['name']}:\n  [{b['start']:6.2f}] {text}")
     conn.commit()

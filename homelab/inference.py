@@ -94,16 +94,34 @@ def diarize(audio, words, duration):
     conn.close()
     result = post(endpoint(), "diarize", audio, {"words": json.dumps(timing),
                   "cluster_threshold": str(threshold)}, 90+duration*12)
+    import ear
     speakers = SpeakerDB()
+    library = ear.reference_set(speakers.conn)
+    evidence = {}
     labels = {}
     for key, item in result["embeddings"].items():
         if item:
             vector = np.asarray(item["vector"], dtype=np.float32)
             if vector.shape != (192,) or not np.isfinite(vector).all():
                 raise ValueError("Invalid speaker embedding")
-            label, _, sid = speakers.identify(vector, create_unknown=item["seconds"] >= minimum)
+            seconds = float(item["seconds"])
+            if not math.isfinite(seconds) or seconds < 0:
+                raise ValueError("Invalid voice duration")
+            guess = ear.rank(library, vector)
+            label, _, sid = speakers.identify(vector, create_unknown=False)
+            prior = speakers.conn.execute("SELECT status,do_not_profile FROM speakers WHERE id=?", (sid,)).fetchone()
+            protected = prior and (prior["status"] == "ignored" or prior["do_not_profile"])
+            if guess and not protected:
+                who, score, margin, learned = guess
+                evidence[key] = (who, score, margin, seconds)
+                if learned and seconds >= 2:
+                    label, sid = library[who][0], who
+            if sid is None and seconds >= minimum:
+                label, _, sid = speakers.identify(vector, create_unknown=True)
             labels[key] = (label, sid)
     turns = result["turns"]
     for turn in turns:
         turn["name"], turn["speaker_id"] = labels.get(turn["speaker"], ("?", None))
+        turn["evidence"] = evidence.get(turn["speaker"])
+    speakers.conn.close()
     return turns

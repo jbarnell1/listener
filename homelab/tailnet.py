@@ -2,7 +2,14 @@
 import os
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
-from app import app as listener, lifespan
+from app import app as listener, lifespan, page, scheduler, tpl
+import noticing
+import voice_review
+
+voice_review.register(listener, page)
+tpl.env.globals["voice_review"] = True
+scheduler.add_job(noticing.collect, "interval", minutes=5, max_instances=1,
+                  coalesce=True, id="observations", replace_existing=True)
 
 app = FastAPI(lifespan=lifespan, docs_url=None, openapi_url=None, redoc_url=None)
 app.mount("/listener", listener)

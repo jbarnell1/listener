@@ -31,7 +31,8 @@
           <div class="line">
             {% if ln.id %}<button class="snip" title="Play this snippet"
                   onclick="LSplay(this,'/segment/{{ ln.id }}/audio.wav')">▶</button>{% endif %}
-            <span class="t">{{ '%.1f'|format(ln.t) }}s</span>{{ ln.text }}</div>
+            <span class="t">{{ '%.1f'|format(ln.t) }}s</span>{{ ln.text }}
+            {% if voice_review and ln.id %}<a class="chip" href="{{ base }}/listening?clip={{ ln.id }}">Check voice</a>{% endif %}</div>
         {% endfor %}
       </div>
     </div>

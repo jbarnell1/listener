@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block body %}
+<style>
+.ear{max-width:680px;margin:auto;overflow-wrap:anywhere}
+.ear .rowline{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
+.ear .rowline>*{min-width:0}
+.ear .rowline select,.ear .rowline input[type=text]{flex:1 1 170px;max-width:100%}
+.ear .btn{min-height:44px;white-space:normal}
+.ear input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--accent)}
+.ear .check{display:flex;gap:10px;align-items:flex-start;margin:14px 0;font-size:.94rem}
+.ear .kicker{font-size:.74rem;color:var(--good);letter-spacing:.12em;text-transform:uppercase;font-weight:700}
+.ear summary{cursor:pointer;padding:10px 0;font-weight:600}
+.ear .lineup{border-top:1px solid var(--border);padding:10px 0}
+.ear .quiet{color:var(--muted);font-size:.9rem;line-height:1.55}
+.ear .cliphead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ear audio{width:100%;height:42px;max-width:100%;margin:14px 0 6px}
+.ear h2{margin-top:26px}
+.ear .card{margin:14px 0}
+.ear .who{font-size:1.18rem;font-weight:700;line-height:1.3}
+.ear button.plain{background:none;border:0;color:var(--accent);cursor:pointer;min-height:40px;padding:0 4px;font:inherit}
+</style>
+<div class="ear">
+<a href="{{ base }}/speakers">← People</a>
+<h1 class="page">Voice review</h1>
+<p class="sub">Listen first. Fix just the line you heard. You can leave everything else alone.</p>
+<nav class="rowline"><a class="chip" href="#clips">Clips</a><a class="chip" href="#observations">Observations</a><a class="chip" href="#history">Undo a label</a></nav>
+{% if not consent_ok %}<p><a href="{{ base }}/consent">Read the naming policy before identifying anyone →</a></p>{% endif %}
+<div id="clips" class="kicker">{{ 'Selected clips' if focus else 'Recent voices · optional' }}</div>
+{% for r in clips %}
+<article class="card">
+ <div class="cliphead"><div class="who">{{ r.current_name or 'Unassigned voice' }}</div>
+ <span class="muted">{{ r.created_at|localtime }} · {{ '%.1f'|format(r.seconds) }}s</span></div>
+ {% if r.guess and r.guess != r.current_name %}<p>Possible match · {{ r.guess }}</p>{% endif %}
+ {% if r.guess %}<small class="quiet">{{ 'Close alternatives' if r.margin < 0.10 else 'Clearer match' if r.similarity >= 0.55 else 'Weak match' }} · unconfirmed</small>{% endif %}
+ <audio preload="none" controls src="{{ base }}/segment/{{ r.id }}/audio.wav"></audio>
+ <div><a class="muted" href="{{ base }}/transcripts/{{ r.transcript_id }}">Open conversation ↗</a></div>
+ {% if consent_ok %}
+ <form method="post" action="{{ base }}/listening/voice">
+  <input type="hidden" name="clip" value="{{ r.id }}"><input type="hidden" name="original" value="{{ r.speaker_id or 0 }}">
+  <div class="rowline"><select aria-label="Who is speaking?" name="person">
+   <option value="0">Choose a voice…</option>
+   {% for p in people %}<option value="{{ p.id }}" {% if p.id==r.speaker_id %}selected{% endif %}>{{ p.name }}{{ ' · you' if p.is_self }}</option>{% endfor %}
+  </select></div>
+  {% if 2 <= r.seconds <= 18 %}
+  <details><summary>Teach this voice or add someone</summary>
+   <p class="quiet">For a new person leave the menu on “Choose a voice” and enter a name. Check both boxes to teach. Use a clean clip with just one voice.</p>
+   <div class="rowline"><input type="text" name="name" maxlength="60" autocomplete="off" placeholder="New person’s name" aria-label="New name"></div>
+   <label class="check"><input type="checkbox" name="learn" value="true">Use this example for future matches. A local GPU checks the clip. A voiceprint stays in Listener until you undo or delete it.</label>
+   <label class="check"><input type="checkbox" name="consent" value="true">This is my voice or I have permission to train it. I understand that a newly named person joins Listener’s existing profile system.</label>
+  </details>
+  {% endif %}
+  <div class="rowline"><button class="btn" name="action" value="save">Save label</button>
+  <button class="plain" name="action" value="unknown">Leave unidentified</button></div>
+ </form>
+ {% endif %}
+</article>
+{% else %}<p class="quiet">No clips here to check. Older labels are under recent changes.</p>{% endfor %}
+<div class="rowline">{% if older %}<a class="chip" href="{{ base }}/listening?before={{ older }}">Older clips →</a>{% endif %}
+{% if focus %}<a href="{{ base }}/listening">Back to recent voices</a>{% endif %}</div>
+<p class="quiet">Clips use the existing audio retention policy. Changing a label leaves past calendar entries, tasks and summaries alone.</p>
+<section id="history" class="card"><details {% if focus and history %}open{% endif %}><summary>Recent changes · {{ history|length }}</summary>
+{% for h in history %}<form class="rowline lineup" method="post" action="{{ base }}/listening/voice">
+ <input type="hidden" name="clip" value="{{ h.segment }}">
+ <span>{{ h.name or 'Unidentified' }} · {{ 'Training example' if h.trained else 'Label only' }}<br><small>{{ h.created|localtime }}</small></span>
+ <button class="plain" name="action" value="undo">Undo</button></form>
+{% else %}<p>No saved labels yet.</p>{% endfor %}
+<p class="quiet">Undo restores the previous label and removes this training example. For older labels open the conversation and choose Check voice. Newly added people stay on the People page.</p></details></section>
+<section id="observations"><h2>Quiet observations</h2>
+<p class="sub">These can shape a private idea on Today. They never become tasks, events, reminders, notifications or journal entries. Only a topic and date reach Commonplace.</p>
+{% for h in hints %}
+<article class="card">
+ <span class="kicker">{{ 'Repeated interest' if h.days>1 else 'Fleeting observation' }}</span>
+ <h2>{{ topics[h.topic][0] }}</h2>
+ <p>{{ h.name }} · {{ h.days }} {{ 'days' if h.days>1 else 'day' }} · last heard {{ h.day }}</p>
+ <p class="quiet">A first-person phrase matched this topic. Check the attribution if it seems off. Expires after {{ h.expires }}.</p>
+ <form class="rowline" method="post" action="{{ base }}/listening/observations">
+  <input type="hidden" name="person" value="{{ h.person }}"><input type="hidden" name="topic" value="{{ h.topic }}">
+  <button class="btn ghost" name="action" value="forget">Forget</button><button class="plain" name="action" value="block">Block topic</button>
+ </form>
+</article>
+{% else %}<p class="quiet">Nothing active. There’s nothing you need to clear.</p>{% endfor %}
+<div class="card">
+<h2>Whose voice can inform ideas?</h2>
+<p class="quiet">Start with your own voice. Only enable another adult with their permission. Permission starts now. Turning it off clears their observations. Allow up to one refresh for Saturday to catch up.</p>
+{% for p in people if p.eligible %}
+<form class="lineup" method="post" action="{{ base }}/listening/observations">
+ <input type="hidden" name="person" value="{{ p.id }}">
+ <b>{{ p.name }}{{ ' · you' if p.is_self }}</b> · {{ p.samples }} teaching clips
+ {% if p.since_ms %}<div class="rowline"><span class="kicker">On</span><button class="plain" name="action" value="stop">Turn off &amp; forget</button></div>
+ {% elif consent_ok %}<details><summary>Off · Set permission</summary>
+ <label class="check"><input type="checkbox" required name="consent" value="true">This is my voice or this adult agreed to private observations.</label>
+ <button class="btn ghost" name="action" value="allow">Allow future observations</button></details>{% endif %}
+</form>
+{% endfor %}
+<details><summary>Topics &amp; retention</summary>
+<p class="quiet">An easier evening fades at midnight. Other interests last seven days. Another mention on a different day can extend the topic for 45 days. Blocking applies to everyone.</p>
+{% for k,v in topics.items() %}
+<form class="rowline" method="post" action="{{ base }}/listening/observations">
+<input type="hidden" name="topic" value="{{ k }}">{{ v[0] }}
+<button class="plain" name="action" value="{{ 'unblock' if k in blocked else 'block' }}">{{ 'Unblock' if k in blocked else 'Block' }}</button>
+</form>{% endfor %}</details>
+<form method="post" action="{{ base }}/listening/observations"><button class="plain" name="action" value="clear">Turn off all &amp; forget observations</button></form>
+</div></section>
+</div>
+{% endblock %}

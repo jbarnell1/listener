@@ -216,7 +216,8 @@ def _init_fts(conn):
 
 def init_db(path: str = DB_PATH) -> sqlite3.Connection:
     conn = connect(path)
-    conn.executescript(SCHEMA)
+    import ear
+    conn.executescript(SCHEMA + ear.SCHEMA)
     _migrate(conn)
     _init_fts(conn)
     conn.commit()

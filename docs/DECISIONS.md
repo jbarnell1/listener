@@ -5,6 +5,24 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-061 - Distinguish a manual microphone pause from ending a session
+**2026-12-14.** Keep the existing foreground session and its notification during manual
+pause. Release the recorder, finish the clip, clear lead-in and marks, and require an
+explicit Resume. Resume rechecks media and call state. Time and battery limits still
+apply. A stopped service cannot be restarted with a stale Resume action.
+
+### ADR-059 - Local speech gating and temporary audio interruptions
+**2026-12-14.** Refines ADR-058. A quiet and modulation check inspired by ADR-053 gates
+WebRTC voice activity detection to reduce noise uploads while retaining a short lead-in.
+Android manages capture power. Media playback and competing recorders suspend selection
+within an active session so switching apps does not require a manual restart.
+
+### ADR-058 - Optional Android capture client
+**2026-12-14.** Supersedes the phone-only-as-browser part of ADR-005 and ADR-027.
+An optional native microphone foreground service supports screen-off sessions with visible controls
+and a battery trial, while reusing the signed ingest endpoint and existing PC pipeline. The board
+still works independently, and the PWA remains the dashboard.
+
 ### ADR-057 - Share-ready: AGPL-3.0, household values out of the tree, CI
 **2026-11-14.** The repository is public and about to be posted, so it has to be usable and
 safe for strangers. **License:** GNU AGPL v3.0 for the firmware, server code and docs

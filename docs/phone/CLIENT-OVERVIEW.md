@@ -1,7 +1,7 @@
 # Phone / Client Strategy
 
-Goal: maximum capability for minimum build effort (ADR-005). No custom native app
-at first.
+The optional [Android app](../../android/README.md) is a standalone audio source (ADR-058).
+The ESP32, dashboard and reminder delivery can still run independently of the app.
 
 ## Three lightweight pieces
 ### 1. Device provisioning - ESP32 captive portal (no app)
@@ -28,4 +28,4 @@ at first.
 ## Dropped (ADR-027): Tasker + Flutter
 - Tasker is unnecessary now that Google handles delivery. The Flutter app (live BLE
   status / push-to-talk) is dropped too - revisit only if live BLE status is ever
-  wanted. Phone involvement = captive-portal provisioning + the tailnet PWA only.
+  wanted. See ADR-058 for the separate native Android recorder.

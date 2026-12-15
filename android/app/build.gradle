@@ -1,0 +1,31 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'org.listener.capture'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'org.listener.capture'
+        minSdk 31
+        targetSdk 36
+        versionCode 4
+        versionName '1.3'
+        // Only an explicitly configured household build migrates an existing connection.
+        ['FROM','TO'].each { side ->
+            def url = providers.gradleProperty("listenerMove${side}").orElse('').get()
+            if (url && !(url ==~ 'https://[a-zA-Z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*'))
+                throw new GradleException('Invalid migration URL')
+            buildConfigField 'String', "MOVE_${side}", '"'+url+'"'
+        }
+        testInstrumentationRunner 'org.listener.capture.VaultCheck'
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.cloudflare.realtimekit.android-vad:webrtc:2.0.10-cf.2'
+    testImplementation 'junit:junit:4.13.2'
+}

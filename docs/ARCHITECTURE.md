@@ -105,7 +105,9 @@ phase docs implement it.
   Brief). Dated items also appear as a heads-up.
 - This decouples reminder delivery from our box being awake at reminder time.
 
-### Phone: minimal (no app - ADR-027)
+### Phone (ADR-027, ADR-058)
+- The optional [Android client](../android/README.md) captures audio directly, buffers encrypted
+  WAV clips and posts them over HTTPS with a per-device key. Capture is user initiated.
 - ESP32 **captive-portal** for WiFi/hotspot/token provisioning (no app).
 - Homelab-served **PWA** (reached over your tailnet) for context review/edit -
   installable, standalone, with an offline app shell (ADR-036).

@@ -1,0 +1,11 @@
+# Optional NVIDIA CUDA 12 + cuDNN 9 speech-only node. Verify architecture on the actual machine.
+fastapi==0.136.3
+uvicorn==0.49.0
+numpy==2.2.6
+faster-whisper==1.2.1
+ctranslate2==4.6.0
+# CTranslate2 4.6 imports pkg_resources on Windows.
+setuptools==80.9.0 ; sys_platform == 'win32'
+nvidia-cublas-cu12==12.6.4.1 ; sys_platform == 'win32'
+nvidia-cudnn-cu12==9.5.1.17 ; sys_platform == 'win32'
+nvidia-cuda-runtime-cu12==12.6.77 ; sys_platform == 'win32'

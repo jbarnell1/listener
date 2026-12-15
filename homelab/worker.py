@@ -25,6 +25,8 @@ import time
 import db
 import google_sync
 import gpu_gate
+import inference
+import television
 import intents
 import tagger
 import wordattribute
@@ -58,13 +60,22 @@ def normalize(src):
 def process_audio_file(audio, conn=None, chunk_id=None, marked=False):
     """Full pipeline for one normalized wav. Returns the transcript id."""
     conn = conn or db.connect()
-    tid = wordattribute.process_audio(audio, MODEL, chunk_id=chunk_id)
+    previous = None
+    if chunk_id and inference.endpoint():
+        previous = conn.execute("SELECT id FROM transcripts WHERE chunk_id=? ORDER BY id DESC LIMIT 1",
+                                (chunk_id,)).fetchone()
+    tid = previous["id"] if previous else wordattribute.process_audio(audio, MODEL, chunk_id=chunk_id)
     has_text = conn.execute("SELECT 1 FROM segments WHERE transcript_id=? "
                             "AND length(trim(text))>0 LIMIT 1", (tid,)).fetchone()
     if not has_text:                              # no speech - skip LLM intents/tagging (ADR-048)
         return tid
+    guarded = television.flag(conn, tid)
+    if not conn.execute("SELECT 1 FROM intents WHERE transcript_id=?", (tid,)).fetchone():
+        intents.run_for_transcript(conn, tid, marked=marked)  # marked = deliberate capture (ADR-038)
+    if guarded:
+        return tid
+    # Let scene detection protect existing tasks before reconciling.
     intents.reconcile_for_transcript(conn, tid)   # close out items this convo resolved (ADR-032)
-    intents.run_for_transcript(conn, tid, marked=marked)  # marked = deliberate capture (ADR-038)
     intents.update_recent_context(conn, tid)      # rolling context for the next chunk (ADR-038)
     db.mark_speakers_dirty(conn, tid)             # profiles flushed off the hot path (ADR-038)
     tagger.tag_transcript(conn, tid)              # topic tags (ADR-029)
@@ -106,7 +117,7 @@ def loop():
                 _status("idle", "models unloaded (idle)")
             time.sleep(POLL_SECS)
             continue
-        clear, why = gpu_gate.status(assume_loaded=warm)
+        clear, why = (True, "") if inference.endpoint() else gpu_gate.status(assume_loaded=warm)
         if not clear:
             if warm and warm_defers < WARM_DEFERS_TO_UNLOAD:
                 # brief blip (often residual util from our own last chunk) - stay warm,
@@ -130,6 +141,10 @@ def loop():
             warm = True
             warm_defers = 0
             last_active = time.time()
+        except inference.Deferred:
+            conn.rollback()
+            _status("deferred", "Waiting for the private GPU gateway", pending=db.queue_stats(conn)["pending"])
+            time.sleep(DEFER_SECS)
         except Exception as e:  # noqa: BLE001 - one bad chunk must not wedge the queue
             db.mark_chunk_error(conn, chunk["id"], e, MAX_ATTEMPTS)
             _status("idle", f"chunk #{chunk['id']} failed: {e}")
@@ -138,6 +153,8 @@ def loop():
 
 def main():
     db.init_db()
+    inference.endpoint()
+    inference.endpoint("LISTENER_ASR_URL")
     if "--once" in sys.argv:
         rest = [a for a in sys.argv[1:] if a != "--once"]
         src = rest[0] if rest else "samples/two.wav"

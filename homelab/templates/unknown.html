@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block body %}
+{% if voice_review %}<a class="card" style="display:block" href="{{ base }}/listening"><b>Voice review &amp; observations →</b><br><span class="muted">Confirm or correct one clip at a time. Choose what can inform Saturday.</span></a>{% endif %}
 <h1 class="page">Unknown speakers</h1>
 <p class="sub">Voices we couldn't place. Listen, then merge into a known person
 (improves their voiceprint) or name as new - recognized from then on. Fill in as many

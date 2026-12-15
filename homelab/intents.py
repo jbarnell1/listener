@@ -12,13 +12,14 @@ Usage:
 """
 import difflib
 import json
-import re
 import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import db
 import llm
+import playtime
+import voice
 
 TZ_NAME = db.TZ_NAME
 TZ = ZoneInfo(TZ_NAME)
@@ -32,12 +33,7 @@ MODEL = "qwen3:8b"
 TRIAGE_THRESHOLD = 0.75
 CLOSE_THRESHOLD = 0.70
 
-# Spoken "remember this" markers - the lowest-friction explicit capture (ADR-038).
-# When the owner deliberately flags something, trust it: high confidence, no triage.
-EXPLICIT_MARKERS = re.compile(
-    r"\b(remind me|note to self|don'?t (?:let me )?forget|remember to|make sure (?:i|to)|"
-    r"add (?:this|that|it) to my list|put (?:this|that|it) on my list)\b", re.I)
-
+# Used for manually typed requests. Passive audio is gated by voice.commands.
 SYSTEM = """You extract action items and follow-ups from a conversation transcript.
 Return ONLY JSON: {"intents":[{"action": str, "kind": "event"|"task"|"followup",
 "tier": "SOON"|"LATER", "speaker": str, "owner": str, "due_text": str|null,
@@ -54,8 +50,8 @@ kind (decides where it goes - calendar, tasks, or the digest):
                with or without a deadline.
 - "followup" = something to revisit with NO concrete action or deadline.
 
-Everyday speech rarely sounds like a task - capture the INTENT behind it:
-- "we're out of coffee" → task "buy coffee"; "I should call mom" → "call mom";
+Require a specific commitment or request:
+- "I should call mom" → "call mom";
   "don't let me forget the dentist tomorrow" → "call the dentist".
 - Skip pure chatter, opinions, and hypotheticals ("if it rains we'll cancel"), and
   anything negated or already done ("never mind, I already did it").
@@ -249,73 +245,50 @@ def seed_demo(conn):
 
 
 def run_for_transcript(conn, tid, verbose=False, marked=False):
-    """Extract action items from transcript `tid` (speaker-aware) and store them.
-    `marked` = the device REC/"remember" button was pressed for this chunk, so its
-    items are deliberate captures (high confidence, never triaged). ADR-038.
-    Returns the list of intents. Used by the worker and the CLI."""
-    convo = conversation_for(tid)
-    now_local = datetime.now(TZ)
-    system = SYSTEM % {"now": now_local.strftime("%Y-%m-%d %H:%M (%A)"), "tz": TZ_NAME}
-    preamble = context_preamble(conn, convo)
-    user = (f"CONTEXT:\n{preamble}\n\n" if preamble else "") + f"CONVERSATION:\n{convo}"
-    data = llm.chat_json(system, user, want="intents")   # validate + retry (ADR-043)
-    intents = data.get("intents", [])
-    triage_thr = db.cfg(conn, "triage_threshold", TRIAGE_THRESHOLD)
-    sim_thr = db.cfg(conn, "dedupe_similarity", SIM_THRESHOLD)
-    self_sp = db.get_self(conn)                       # normalize the owner's own name -> "me"
-    self_names = {"me", "myself", "i", "owner"}
-    if self_sp and self_sp["name"]:
-        self_names.add(self_sp["name"].lower())
+    """A manual mark never substitutes for an enrolled owner's deliberate command."""
+    commands = voice.commands(conn, tid)
+    if not commands:
+        return []
+    stamp = conn.execute("SELECT ch.seq FROM transcripts t JOIN chunks ch ON ch.id=t.chunk_id "
+                         "WHERE t.id=?", (tid,)).fetchone()
+    now = datetime.now(TZ)
+    if stamp and isinstance(stamp["seq"], int) and 10**12 < stamp["seq"] < 10**13:
+        now = datetime.fromtimestamp(stamp["seq"] / 1000, TZ)
     stored = []
-    for it in intents:
-        due = to_utc(it.get("due_local"), it.get("due_text"), now_local)
-        due_iso = due.isoformat() if due else None
-        if find_duplicate(conn, it.get("action"), due_iso, sim_thr):  # already tracked → skip
-            if verbose:
-                print(f"  (dup, skipped) {it.get('action')}")
+    for quote, body in commands:
+        data = llm.chat_json(voice.PROMPT, json.dumps(dict(local_time=now.isoformat(), zone=TZ_NAME,
+                                                          command=quote)), want="real")
+        confidence = playtime.score(data.get("confidence"))
+        if data.get("real") is not True or confidence < .85:
             continue
-        sp = conn.execute("SELECT id FROM speakers WHERE name=?",
-                          (it.get("speaker"),)).fetchone()
-        try:
-            conf = float(it.get("confidence"))
-        except (TypeError, ValueError):
-            conf = None
-        kind = (it.get("kind") or "task").lower()
-        owner = (it.get("owner") or "me").strip() or "me"
-        if owner.lower() in self_names:
-            owner = "me"
-        recurrence = (it.get("recurrence") or "").strip().lower() or None
-        if recurrence in ("none", "null", "no", "false"):
-            recurrence = None
-        # Explicit "remember this" capture (ADR-038): the owner deliberately flagged it
-        # ("remind me…", "note to self…"), so trust it - high confidence, never triaged.
-        flagged = marked or bool(EXPLICIT_MARKERS.search(
-            f'{it.get("source_quote") or ""} {it.get("action") or ""}'))
-        if flagged and (conf is None or conf < 0.95):
-            conf = 0.95
-        # Importance (ADR-043): significance, not urgency - drives review order + context
-        # ranking. LLM-scored 1-5, with a sensible heuristic when missing.
-        try:
-            importance = int(round(float(it.get("importance"))))
-        except (TypeError, ValueError):
-            importance = 4 if flagged else (2 if kind == "followup" else (3 if due_iso else 3))
-        importance = max(1, min(5, importance))
-        # Triage (ADR-033): followups only ever hit the digest (low stakes), so they
-        # flow straight through. Everything else is gated - uncertain items are held
-        # as "suggested" for the Review queue instead of auto-pushed to Google.
-        status = ("pending" if kind == "followup" or conf is None or conf >= triage_thr
-                  else "suggested")
+        item = dict(action=body, source_quote=quote, owner="me", kind="task", confidence=confidence)
+        checked = playtime.select(conn, tid, {"intents": [item]}, marked)
+        if not checked:
+            continue
+        it = checked[0]
+        spoken = data.get("due_text")
+        due = None
+        if isinstance(spoken, str) and spoken.strip() and spoken.casefold() in body.casefold():
+            try:
+                due = to_utc(None, spoken, now)
+            except (TypeError, ValueError, OverflowError):
+                pass
+        due_iso = due.isoformat() if due else None
+        if find_duplicate(conn, body, due_iso):
+            continue
+        # Never let inference create a calendar entry, recurrence, or a date from
+        # context. Ambiguity, play and hard-to-parse times stay in local review.
+        import television
+        review = (television.guarded(conn, tid) or it["_review"] or it["_in_play"] or confidence < max(.92, db.cfg(
+            conn, "triage_threshold", TRIAGE_THRESHOLD)) or bool(voice.REPEAT.search(body))
+            or bool(voice.SCHEDULE.search(body)) or (bool(spoken or data.get("due_local")) and not due)
+            or (due and (due <= datetime.now(UTC) or playtime.uncertain_hour(due.astimezone(TZ), quote))))
         conn.execute(
-            "INSERT INTO intents(speaker_id, transcript_id, action, kind, owner, recurrence, "
-            "tier, due_at, status, source_quote, confidence, importance) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (sp["id"] if sp else None, tid, it.get("action"), kind, owner, recurrence,
-             it.get("tier"), due_iso, status, it.get("source_quote"), conf, importance))
-        stored.append(it)
-        if verbose:
-            due_str = due.strftime("%Y-%m-%d %H:%M UTC") if due else "(no time)"
-            print(f"  [{it.get('kind')}/{it.get('tier')}] {it.get('action')}  "
-                  f"({it.get('speaker')}, due {due_str})")
+            "INSERT INTO intents(speaker_id,transcript_id,action,kind,owner,tier,due_at,status,"
+            "source_quote,confidence,importance) VALUES (?,?,?,'task','me',?,?,?,?,?,4)",
+            (it["_source_id"], tid, body, "SOON" if due else "LATER", due_iso,
+             "suggested" if review else "pending", quote, confidence))
+        stored.append(dict(item, due_at=due_iso))
     conn.commit()
     return stored
 
@@ -332,6 +305,8 @@ RECENT_MAX_GAP_S = 4 * 3600     # quiet this long → start a fresh "session" no
 def update_recent_context(conn, tid):
     """Maintain a small rolling 'what's been happening' note in meta (ADR-038),
     fed into the next chunk's extraction context. Session-decays after a quiet gap."""
+    if playtime.frame(conn, tid)[1]:
+        return
     convo = conversation_for(tid)
     if not convo.strip():
         return
@@ -375,7 +350,13 @@ def reconcile_for_transcript(conn, tid, verbose=False):
     """Close out open items a new conversation resolves (ADR-032). Tasks/followups
     auto-close (and their Google item is deleted); events are flagged for the user
     to confirm before anything is removed. Returns the list acted on."""
-    open_items = db.open_intents_for_reconcile(conn)
+    turns, playing = playtime.frame(conn, tid)
+    if playing or not any(t["role"] == "self" and t["text"].startswith(
+            ("i finished the task ", "i completed the task ", "cancel my reminder "))
+            for t in turns):
+        return []
+    here = {r["id"] for r in conn.execute("SELECT id FROM intents WHERE transcript_id=?", (tid,))}
+    open_items = [r for r in db.open_intents_for_reconcile(conn) if r["id"] not in here]
     if not open_items:
         return []
     listing = "\n".join(
@@ -391,6 +372,10 @@ def reconcile_for_transcript(conn, tid, verbose=False):
     by_id = {r["id"]: r for r in open_items}
     acted = []
     for res in data.get("resolved", []):
+        idx = playtime.evidence(turns, res.get("evidence")) if isinstance(res, dict) else None
+        if idx is None or turns[idx]["role"] != "self" or not playtime.words(res["evidence"]).startswith(
+                ("i finished the task ", "i completed the task ", "cancel my reminder ")):
+            continue
         item = by_id.get(res.get("id"))
         if not item:
             continue

@@ -75,6 +75,10 @@ CREATE TABLE IF NOT EXISTS profiles (
   interaction_count INTEGER NOT NULL DEFAULT 0,
   updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS voice_memories (
+  segment_id INTEGER PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
+  start_char INTEGER NOT NULL, chars INTEGER NOT NULL, kind TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS intents (
   id           INTEGER PRIMARY KEY,
   segment_id   INTEGER REFERENCES segments(id),
@@ -212,7 +216,8 @@ def _init_fts(conn):
 
 def init_db(path: str = DB_PATH) -> sqlite3.Connection:
     conn = connect(path)
-    conn.executescript(SCHEMA)
+    import ear
+    conn.executescript(SCHEMA + ear.SCHEMA)
     _migrate(conn)
     _init_fts(conn)
     conn.commit()

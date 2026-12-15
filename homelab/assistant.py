@@ -13,11 +13,12 @@ the assistant is genuinely MCP-driven. Small local model, fully local.
 import json
 
 import httpx
+import inference
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
 MCP_URL = "http://127.0.0.1:8765/mcp"
-OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
+OLLAMA_URL = inference.chat_url()
 MODEL = "qwen3:8b"   # reliable tool-calling. (qwen3:4b tested: loops + leaks
 # reasoning on multi-tool flows - revisit with a tool-tuned small model later.)
 MAX_STEPS = 10
@@ -60,7 +61,7 @@ async def run(messages):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 tools = _tool_schemas((await session.list_tools()).tools)
-                async with httpx.AsyncClient(timeout=180) as http:
+                async with httpx.AsyncClient(timeout=180, trust_env=False, headers={"X-GPU-Priority": "interactive"}) as http:
                     for _step in range(MAX_STEPS):
                         content, tool_calls = "", []
                         payload = {"model": MODEL, "messages": messages, "tools": tools,

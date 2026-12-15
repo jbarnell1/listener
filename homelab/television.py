@@ -40,6 +40,24 @@ def flag(conn, tid):
     return True
 
 
+def cue_counts(conn):
+    """Count owner cue clips, including reassigned voices. Never store or display the words."""
+    import voice
+    cues = set()
+    rows = conn.execute("""SELECT t.id,g.text FROM transcripts t JOIN segments g ON g.transcript_id=t.id
+                        JOIN speakers s ON s.id=g.speaker_id
+                        WHERE t.created_at>=datetime('now','-7 days') AND s.is_self=1
+                        AND s.status='enrolled' AND NOT s.do_not_profile""")
+    for tid, text in rows:
+        match = voice.CUE.match((text or "").strip())
+        if match and match["task"]:
+            cues.add(tid)
+    recorded = {r[0] for r in conn.execute("""SELECT DISTINCT i.transcript_id FROM intents i
+                JOIN transcripts t ON t.id=i.transcript_id WHERE t.created_at>=datetime('now','-7 days')
+                AND i.owner='me' AND i.kind='task'""")}
+    return len(cues), len(cues - recorded)
+
+
 def stats(conn):
     data = snapshot()
     status = "No recent TV signal"
@@ -54,7 +72,9 @@ def stats(conn):
                        WHERE created>=datetime('now','-7 days')""").fetchone()
     count = conn.execute("""SELECT count(*) FROM tv_guarded g JOIN transcripts t ON t.id=g.transcript_id
                          WHERE t.created_at>=datetime('now','-7 days')""").fetchone()[0]
-    return dict(status=status, guarded=count, reviews=row[0], corrections=row[1], unknowns=row[2])
+    cues, skipped = cue_counts(conn)
+    return dict(status=status, guarded=count, reviews=row[0], corrections=row[1], unknowns=row[2],
+                cues=cues, skipped=skipped)
 
 
 def sample(data, now, online, playing):

@@ -28,6 +28,8 @@
 <p class="quiet">When playback overlaps a clip, deliberate reminders go to review. We skip passive observations and voice training. Apps that hide playback can be missed.</p>
 <p>{{ signal.reviews }} voice labels reviewed this week &middot; {{ signal.corrections }} changed from another known voice &middot; {{ signal.unknowns }} previously unidentified</p>
 <p class="quiet">These counts describe only the clips you reviewed. Correcting a label never schedules an earlier command.</p>
+<p>{{ signal.cues }} clips with a reminder phrase in your voice over 7 days · {{ signal.skipped }} without a task or suggestion</p>
+<p class="quiet">Includes cancelled requests, duplicates, filtered speech and corrected voices. Unrecognized words or voices cannot be counted.</p>
 </details>
 <nav class="rowline"><a class="chip" href="#clips">Clips</a><a class="chip" href="#observations">Observations</a><a class="chip" href="#history">Undo a label</a></nav>
 {% if not consent_ok %}<p><a href="{{ base }}/consent">Read the naming policy before identifying anyone →</a></p>{% endif %}

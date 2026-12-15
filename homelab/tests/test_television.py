@@ -25,6 +25,7 @@ def test_delayed_playback_command(tmp_path, monkeypatch):
     c.commit()
     path.write_text("{")
     assert not tv.flag(c, 1)
+    assert tv.cue_counts(c) == (1, 1)
     state = tv.sample(tv.snapshot(), 1800000000, 1, True)
     state = tv.sample(state, 1800000020, 1, False)
     path.write_text(json.dumps(state))
@@ -39,6 +40,7 @@ def test_delayed_playback_command(tmp_path, monkeypatch):
     assert c.execute("SELECT status FROM intents").fetchone()[0] == "suggested"
     assert not voice_review.fetch(c, 1)
     assert tv.stats(c)["guarded"] == 1
+    assert tv.cue_counts(c) == (1, 0)
     assert not tv.sample(state, 1800300000, 0, False)["windows"]
     path.unlink()
     assert tv.flag(c, 1)

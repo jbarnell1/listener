@@ -69,7 +69,8 @@ def consider(c, segment, now, confirmed=False):
         JOIN transcripts t ON t.id=g.transcript_id JOIN chunks ch ON ch.id=t.chunk_id
         JOIN devices dev ON dev.device_id=ch.device AND dev.active=1
         LEFT JOIN ear_scores q ON q.segment=g.id LEFT JOIN ear_reviews r ON r.segment=g.id
-        WHERE g.id=? AND NOT s.do_not_profile AND s.status='enrolled' AND ch.marked=0
+        WHERE g.id=? AND NOT EXISTS(SELECT 1 FROM tv_guarded WHERE transcript_id=t.id)
+        AND NOT s.do_not_profile AND s.status='enrolled' AND ch.marked=0
         AND ch.seq>=p.since_ms AND ch.seq BETWEEN ? AND ?""",
         (segment, int((now.timestamp()-86400)*1000), int(now.timestamp()*1000))).fetchone()
     if not row or playtime.CHILD.search(playtime.words(row["relationship"])) or row["duration"] < 1.5:

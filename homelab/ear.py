@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS tv_guarded (
+ transcript_id INTEGER PRIMARY KEY REFERENCES transcripts ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS ear_scores (
  segment INTEGER PRIMARY KEY REFERENCES segments ON DELETE CASCADE,
  candidate INTEGER REFERENCES speakers ON DELETE CASCADE, similarity REAL, margin REAL, seconds REAL);

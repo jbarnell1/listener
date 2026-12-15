@@ -1,6 +1,7 @@
 """Private GPU gateways. All persistence, matching and decisions stay in Listener."""
 import json
 import math
+import time
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -29,7 +30,7 @@ def chat_url():
 
 def post(url, route, audio, fields, timeout):
     headers = {"X-GPU-Priority": "background"}
-    if route == "transcriptions" and os.getenv("LISTENER_ASR_URL"):
+    if route == "transcriptions" and os.getenv("LISTENER_ASR_URL") and url == endpoint("LISTENER_ASR_URL"):
         try:
             token = Path(os.environ["LISTENER_ASR_TOKEN_FILE"]).read_text().strip()
         except (OSError, KeyError):
@@ -76,9 +77,28 @@ def accepted(result, max_silence, min_probability):
     return clean
 
 
+_retry_at = {}
+
+
 def transcribe(audio, model, max_silence, min_probability, duration):
-    result = post(endpoint("LISTENER_ASR_URL"), "transcriptions", audio,
-                  {"model": model, "response_format": "verbose_json", "language": "en"}, 90+duration*12)
+    primary = endpoint("LISTENER_ASR_URL")
+    secondary = endpoint() if os.getenv("LISTENER_ASR_FALLBACK") == "1" else ""
+    fields = {"model": model, "response_format": "verbose_json", "language": "en"}
+    try:
+        if secondary and secondary != primary and time.monotonic() < _retry_at.get(primary, 0):
+            raise Deferred
+        timeout = httpx.Timeout(90+duration*12, connect=5)
+        result = post(primary, "transcriptions", audio, fields, timeout)
+        if _retry_at.pop(primary, None):
+            print("Primary transcription restored", flush=True)
+    except Deferred:
+        if not secondary or secondary == primary:
+            raise
+        if time.monotonic() >= _retry_at.get(primary, 0):
+            print("Primary transcription unavailable, using private backup", flush=True)
+            _retry_at[primary] = time.monotonic() + 90
+        fields["model"] = os.getenv("LISTENER_BACKUP_MODEL", "small.en")
+        result = post(secondary, "transcriptions", audio, fields, 90+duration*12)
     return accepted(result, max_silence, min_probability)
 
 

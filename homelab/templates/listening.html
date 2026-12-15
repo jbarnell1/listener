@@ -23,6 +23,12 @@
 <a href="{{ base }}/speakers">← People</a>
 <h1 class="page">Voice review</h1>
 <p class="sub">Listen first. Fix just the line you heard. You can leave everything else alone.</p>
+<details class="card"><summary>TV and voice checks</summary>
+<p>{{ signal.status }} &middot; {{ signal.guarded }} clips guarded in the last 7 days</p>
+<p class="quiet">When playback overlaps a clip, deliberate reminders go to review. We skip passive observations and voice training. Apps that hide playback can be missed.</p>
+<p>{{ signal.reviews }} voice labels reviewed this week &middot; {{ signal.corrections }} changed from another known voice &middot; {{ signal.unknowns }} previously unidentified</p>
+<p class="quiet">These counts describe only the clips you reviewed. Correcting a label never schedules an earlier command.</p>
+</details>
 <nav class="rowline"><a class="chip" href="#clips">Clips</a><a class="chip" href="#observations">Observations</a><a class="chip" href="#history">Undo a label</a></nav>
 {% if not consent_ok %}<p><a href="{{ base }}/consent">Read the naming policy before identifying anyone →</a></p>{% endif %}
 <div id="clips" class="kicker">{{ 'Selected clips' if focus else 'Recent voices · optional' }}</div>

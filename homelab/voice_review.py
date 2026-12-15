@@ -33,7 +33,7 @@ def allow(c, person):
 def fetch(c, clip):
     return c.execute("""SELECT g.*,t.audio_path FROM segments g JOIN transcripts t ON t.id=g.transcript_id
         LEFT JOIN chunks ch ON ch.id=t.chunk_id
-        LEFT JOIN speakers s ON s.id=g.speaker_id WHERE g.id=? AND (ch.id IS NULL OR ch.transcribed=1) AND coalesce(s.do_not_profile,0)=0""",
+        LEFT JOIN speakers s ON s.id=g.speaker_id WHERE g.id=? AND NOT EXISTS(SELECT 1 FROM tv_guarded WHERE transcript_id=t.id) AND (ch.id IS NULL OR ch.transcribed=1) AND coalesce(s.do_not_profile,0)=0""",
                      (clip,)).fetchone()
 
 
@@ -91,7 +91,7 @@ def panel(c, clip=0, before=0):
         LEFT JOIN chunks ch ON ch.id=t.chunk_id
         LEFT JOIN speakers s ON g.speaker_id=s.id LEFT JOIN ear_scores q ON q.segment=g.id
         LEFT JOIN speakers n ON q.candidate=n.id AND n.status='enrolled' AND NOT n.do_not_profile
-        WHERE (ch.id IS NULL OR ch.transcribed=1) AND coalesce(s.do_not_profile,0)=0 AND NOT EXISTS(SELECT 1 FROM ear_reviews WHERE segment=g.id)
+        WHERE NOT EXISTS(SELECT 1 FROM tv_guarded WHERE transcript_id=t.id) AND (ch.id IS NULL OR ch.transcribed=1) AND coalesce(s.do_not_profile,0)=0 AND NOT EXISTS(SELECT 1 FROM ear_reviews WHERE segment=g.id)
         AND ((? AND g.id=?) OR (?=0 AND (?=0 OR g.id<?) AND coalesce(s.status,'unknown')!='ignored'
         AND t.created_at>=datetime('now','-7 days') AND g.t_end-g.t_start BETWEEN 2 AND 18
         AND t.audio_path IS NOT NULL))
@@ -103,7 +103,8 @@ def panel(c, clip=0, before=0):
         count(*) AS days FROM noticing_hits h JOIN speakers s ON s.id=h.person WHERE expires>=?
         GROUP BY h.person,h.topic ORDER BY day DESC""", (str(now().date()),)).fetchall()
     blocked = {r[0] for r in c.execute("SELECT topic FROM noticing_blocks")}
-    return dict(people=people, clips=clips[:5], older=clips[4]["id"] if len(clips)>5 else None,
+    import television
+    return dict(signal=television.stats(c), people=people, clips=clips[:5], older=clips[4]["id"] if len(clips)>5 else None,
                 focus=clip or before, history=history, hints=hits, blocked=blocked, topics=noticing.TOPICS)
 
 

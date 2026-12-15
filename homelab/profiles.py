@@ -73,6 +73,9 @@ def update_profile(conn, sid, tid):
     sp = db.get_speaker(conn, sid)
     if not sp or not sp["name"] or sp["do_not_profile"]:
         return None
+    import television
+    if television.guarded(conn, tid):
+        return None
     convo = _convo(conn, tid)
     if not convo.strip():
         return None

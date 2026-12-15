@@ -278,7 +278,8 @@ def run_for_transcript(conn, tid, verbose=False, marked=False):
             continue
         # Never let inference create a calendar entry, recurrence, or a date from
         # context. Ambiguity, play and hard-to-parse times stay in local review.
-        review = (it["_review"] or it["_in_play"] or confidence < max(.92, db.cfg(
+        import television
+        review = (television.guarded(conn, tid) or it["_review"] or it["_in_play"] or confidence < max(.92, db.cfg(
             conn, "triage_threshold", TRIAGE_THRESHOLD)) or bool(voice.REPEAT.search(body))
             or bool(voice.SCHEDULE.search(body)) or (bool(spoken or data.get("due_local")) and not due)
             or (due and (due <= datetime.now(UTC) or playtime.uncertain_hour(due.astimezone(TZ), quote))))

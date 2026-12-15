@@ -26,6 +26,7 @@ import db
 import google_sync
 import gpu_gate
 import inference
+import television
 import intents
 import tagger
 import wordattribute
@@ -68,8 +69,11 @@ def process_audio_file(audio, conn=None, chunk_id=None, marked=False):
                             "AND length(trim(text))>0 LIMIT 1", (tid,)).fetchone()
     if not has_text:                              # no speech - skip LLM intents/tagging (ADR-048)
         return tid
+    guarded = television.flag(conn, tid)
     if not conn.execute("SELECT 1 FROM intents WHERE transcript_id=?", (tid,)).fetchone():
         intents.run_for_transcript(conn, tid, marked=marked)  # marked = deliberate capture (ADR-038)
+    if guarded:
+        return tid
     # Let scene detection protect existing tasks before reconciling.
     intents.reconcile_for_transcript(conn, tid)   # close out items this convo resolved (ADR-032)
     intents.update_recent_context(conn, tid)      # rolling context for the next chunk (ADR-038)

@@ -1,0 +1,23 @@
+# Separate project, e.g. docker compose -p listener-tv -f television.yaml up -d --build
+services:
+  sensor:
+    build:
+      context: .
+      dockerfile: TV-Dockerfile
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    user: "1000:1000"
+    read_only: true
+    mem_limit: 160m
+    pids_limit: 64
+    environment:
+      LISTENER_TV_STATE: /state/playback.json
+      LISTENER_CAST_IDS: ${LISTENER_CAST_IDS:?Set comma-separated Cast receiver UUIDs}
+    volumes:
+      - ./television:/state
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time;assert time.time()-os.stat('/state/playback.json').st_mtime < 60"]
+      interval: 20s
+      retries: 3

@@ -15,6 +15,17 @@ final class Protocol {
         return url.endsWith("/ingest") ? url : url + "/ingest";
     }
 
+    static String migrated(String current, String from, String to) {
+        if (from.isEmpty() || to.isEmpty() || !current.equals(endpoint(from))) return current;
+        URI before = URI.create(current), after = URI.create(endpoint(to));
+        String host = before.getHost();
+        if (!host.endsWith(".ts.net") || host.indexOf('.') == host.lastIndexOf('.')
+                || !host.substring(host.indexOf('.')).equals(after.getHost().substring(
+                        Math.max(0, after.getHost().indexOf('.'))))
+                || !before.getPath().equals(after.getPath())) return current;
+        return after.toString();
+    }
+
     static String signature(String secret, String timestamp, byte[] wav) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));

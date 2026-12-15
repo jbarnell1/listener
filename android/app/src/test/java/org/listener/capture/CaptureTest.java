@@ -13,6 +13,17 @@ public class CaptureTest {
     private final ArrayList<Boolean> flags = new ArrayList<>();
     private final Segmenter gate = new Segmenter((bytes, flag) -> { clips.add(bytes); flags.add(flag); });
 
+    @Test public void migrationIsExplicitAndStaysOnTheSameTailnet() {
+        String original = "https://old.demo.ts.net/listener";
+        String target = "https://lab.demo.ts.net:10116/listener";
+        String url = Protocol.endpoint(original);
+        assertEquals(Protocol.endpoint(target), Protocol.migrated(url, original, target));
+        assertEquals(url, Protocol.migrated(url, "", ""));
+        assertEquals(url, Protocol.migrated(url, target, original));
+        assertEquals(url, Protocol.migrated(url, original, "https://lab.other.ts.net/listener"));
+        assertEquals(url, Protocol.migrated(url, original, target + "/other"));
+    }
+
     private void frames(int n, int volume) throws Exception {
         short[] samples = new short[Segmenter.FRAME];
         Arrays.fill(samples, (short) volume);

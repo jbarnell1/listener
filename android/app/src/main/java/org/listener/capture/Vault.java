@@ -61,7 +61,19 @@ final class Vault {
     private File config() { return new File(dir, "connection"); }
     boolean paired() { return config().isFile(); }
     JSONObject connection() throws Exception {
-        return new JSONObject(new String(read(config()), StandardCharsets.UTF_8));
+        synchronized (Vault.class) { return readConnection(); }
+    }
+
+    private JSONObject readConnection() throws Exception {
+        JSONObject settings = new JSONObject(new String(read(config()), StandardCharsets.UTF_8));
+        // The same backend and pairing moved to a new host. Keep queued audio encrypted.
+        String current = settings.getString("url");
+        String target = Protocol.migrated(current, BuildConfig.MOVE_FROM, BuildConfig.MOVE_TO);
+        if (!current.equals(target)) {
+            settings.put("url", target);
+            write(config(), settings.toString().getBytes(StandardCharsets.UTF_8));
+        }
+        return settings;
     }
 
     void pair(String url, String device, String secret) throws Exception {

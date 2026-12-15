@@ -108,3 +108,15 @@ into the disposable debug app's cache as `test.pcm`. Keep the file out of Git.
 On a disposable emulator started with `-no-audio`, grant the debug app microphone
 and notification permissions and pass `-e playback yes` to the instrumentation
 command above to exercise background notification controls, mic release, media holds and Stop.
+
+### Moving an existing paired installation
+
+For a private build only, pass both Gradle project properties
+`listenerMoveFROM` and `listenerMoveTO` with HTTPS Listener base URLs.
+Leave both unset for an ordinary build. The client rewrites only the exact old
+ingest URL, on the same tailnet and path, when it next reads the connection.
+Only use this after migrating the paired server and verifying the target.
+The two URLs are visible in that APK. Keep it private. The device identity,
+encrypted queue and pairing stay on the phone. Install over the existing app
+using the original signing identity. Keep the old relay available through
+the first successful direct upload.

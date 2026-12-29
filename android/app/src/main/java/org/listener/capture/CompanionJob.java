@@ -92,6 +92,7 @@ public final class CompanionJob extends JobService {
         try {
             PlaceStore.edit(c, s -> s.status = message);
             Arrival.recover(c);
+            if (ok) Arrival.strays(c, PlaceStore.load(c));
         } catch (IllegalStateException e) { return true; /* Retrying cannot open the store. */ }
         return ok;
     }

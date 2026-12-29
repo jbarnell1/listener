@@ -61,8 +61,9 @@ store. It works whether or not Listener is recording, and is off until you turn 
 2. Add a reminder to the place.
 3. Turn on **Remind me when I arrive** and choose **Allow all the time** for location.
 
-After about three minutes within 150 m, each waiting reminder appears with **Got it** and
-**Next time**. A place prompts at most once every two hours. Android can take a few more
+After about three minutes within 150 m, one notification lists everything waiting there, with
+**Got it** (or **Got them all**) and **Next time**. A place prompts at most once every two hours
+and the same reminder at most once a day. Android can take a few more
 minutes to notice an arrival. Contents are hidden on the lock screen if your phone hides
 sensitive notifications.
 
@@ -70,7 +71,9 @@ Places and their coordinates are encrypted on the phone, never uploaded, and not
 No visits are recorded beyond the time of the last prompt for each place. Optionally, connect
 a private [Saturday](https://github.com/jbarnell1/saturday-planner) server to share the list.
 Only place names and reminder text are sent, over HTTPS, and your private network identifies
-you. Use the same place name in both. The phone syncs about hourly and after each change, and
+you. Capitals and a leading "the" do not matter. If a reminder names a place this phone does
+not know, such as "the store", you get one silent notice. **Choose places** links the name to one
+or more saved places from then on. The phone syncs about hourly, after each change and on reaching a saved place, and
 keeps changes made offline. See ADR-063.
 
 ## Power and recording quality

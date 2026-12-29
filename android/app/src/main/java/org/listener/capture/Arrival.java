@@ -14,7 +14,7 @@ public final class Arrival extends BroadcastReceiver {
     private static final String CHANNEL = "places", EDGE = "org.listener.capture.EDGE",
             GOT = "org.listener.capture.GOT", LATER = "org.listener.capture.LATER";
     static final float RADIUS = 150;
-    static final int LINGER = 3 * 60_000, MOST = 5;
+    static final int LINGER = 3 * 60_000;
 
     static boolean permitted(Context c) {
         return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -40,7 +40,8 @@ public final class Arrival extends BroadcastReceiver {
             for (PlaceStore.Place p : store.places)
                 fences.add(new Geofence.Builder().setRequestId(p.id).setCircularRegion(p.lat, p.lon, RADIUS)
                         .setExpirationDuration(Geofence.NEVER_EXPIRE).setLoiteringDelay(LINGER)
-                        .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_DWELL).build());
+                        .setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER
+                                | Geofence.GEOFENCE_TRANSITION_DWELL).build());
             client.addGeofences(new GeofencingRequest.Builder().setInitialTrigger(0).addGeofences(fences).build(),
                     edge(c)).addOnFailureListener(e -> note(c, "Turn on Location to get reminders on arrival"))
                     .addOnSuccessListener(ok -> note(c, ""));
@@ -67,19 +68,21 @@ public final class Arrival extends BroadcastReceiver {
             GeofencingEvent event = GeofencingEvent.fromIntent(intent);
             if (event == null) return;
             if (event.hasError()) { note(c, "Turn on Location to get reminders on arrival"); return; }
+            // Pulling in: fetch anything said on the way, ready for the stay that may follow.
+            if (event.getGeofenceTransition() == Geofence.GEOFENCE_TRANSITION_ENTER) CompanionJob.soon(c);
             if (event.getGeofenceTransition() != Geofence.GEOFENCE_TRANSITION_DWELL
                     || event.getTriggeringGeofences() == null) return;
             for (Geofence f : event.getTriggeringGeofences()) arrived(c, f.getRequestId());
             return;
         }
-        String key = intent.getStringExtra("key");
-        if (key == null) return;
+        String place = intent.getStringExtra("place");
+        String[] keys = intent.getStringArrayExtra("keys");
+        if (place == null || keys == null) return;
         if (GOT.equals(action)) {
-            PlaceStore.edit(c, s -> s.reminders.finish(key));
+            PlaceStore.edit(c, s -> { for (String key : keys) s.reminders.finish(key); });
             CompanionJob.soon(c);
         }
-        if (GOT.equals(action) || LATER.equals(action))
-            c.getSystemService(NotificationManager.class).cancel(key, 20);
+        if (GOT.equals(action) || LATER.equals(action)) dismiss(c, place);
     }
 
     static void arrived(Context c, String id) {
@@ -87,35 +90,71 @@ public final class Arrival extends BroadcastReceiver {
         PlaceStore.Place place = store.place(id);
         long now = System.currentTimeMillis();
         if (!store.on || place == null) return;
-        List<Reminders.Item> here = store.reminders.at(place.name);
+        List<Reminders.Item> here = Reminders.due(store.reminders.at(place.names()), store.shown, now);
         // An empty visit uses nothing up: a reminder that syncs in later still gets its chance.
         if (here.isEmpty() || !Reminders.arrived(now, place.last)) return;
-        PlaceStore.edit(c, s -> { if (s.place(id) != null) s.place(id).last = now; });
-        for (Reminders.Item item : here.subList(0, Math.min(MOST, here.size()))) show(c, place.name, item);
+        PlaceStore.edit(c, s -> {
+            if (s.place(id) != null) s.place(id).last = now;
+            for (Reminders.Item i : here) s.shown.put(i.key, now);
+        });
+        show(c, place, here);
     }
 
-    private static Notification.Action button(Context c, String label, String action, String key) {
-        Intent i = new Intent(c, Arrival.class).setAction(action).putExtra("key", key)
-                .setData(android.net.Uri.fromParts("reminder", key, null));
-        return new Notification.Action.Builder(null, label,
-                PendingIntent.getBroadcast(c, 0, i, PendingIntent.FLAG_IMMUTABLE)).build();
+    static void dismiss(Context c, String place) {
+        c.getSystemService(NotificationManager.class).cancel(place, 20);
     }
 
-    private static void show(Context c, String place, Reminders.Item item) {
+    /** A spoken place this phone does not know could never remind anyone. Say so once, silently. */
+    static void strays(Context c, PlaceStore store) {
+        List<String> fresh = new ArrayList<>();
+        TreeSet<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (Reminders.Item i : store.reminders.list()) if (!store.known(i.place) && !store.shown.containsKey(i.key)) {
+            fresh.add(i.key);
+            names.add(i.place);
+        }
+        if (fresh.isEmpty() || !store.on) return;
+        PlaceStore.edit(c, s -> { for (String key : fresh) s.shown.put(key, 1L); });
+        NotificationManager notices = c.getSystemService(NotificationManager.class);
+        notices.createNotificationChannel(new NotificationChannel("strays", "Places to match",
+                NotificationManager.IMPORTANCE_LOW));
+        notices.notify(21, new Notification.Builder(c, "strays").setSmallIcon(R.drawable.wave)
+                .setContentTitle("Where is " + String.join(", ", names) + "?")
+                .setContentText("Choose a saved place so the reminder can find you.")
+                .setGroup("strays").setAutoCancel(true).setVisibility(Notification.VISIBILITY_SECRET)
+                .setContentIntent(PendingIntent.getActivity(c, 5, new Intent(c, PlacesActivity.class),
+                        PendingIntent.FLAG_IMMUTABLE)).build());
+    }
+
+    private static Notification.Action button(Context c, String label, String action, String place, String[] keys) {
+        Intent i = new Intent(c, Arrival.class).setAction(action).putExtra("place", place).putExtra("keys", keys)
+                .setData(android.net.Uri.fromParts("place", place, null));
+        return new Notification.Action.Builder(null, label, PendingIntent.getBroadcast(c, 0, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build();
+    }
+
+    /** One notification for the whole visit, however long the list is. */
+    private static void show(Context c, PlaceStore.Place place, List<Reminders.Item> items) {
+        String[] keys = new String[items.size()];
+        StringBuilder lines = new StringBuilder(), line = new StringBuilder();
+        for (int i = 0; i < keys.length; i++) {
+            keys[i] = items.get(i).key;
+            lines.append(i == 0 ? "" : "\n").append(items.get(i).text);
+            line.append(i == 0 ? "" : ", ").append(items.get(i).text);
+        }
         NotificationManager notices = c.getSystemService(NotificationManager.class);
         notices.createNotificationChannel(new NotificationChannel(CHANNEL, "Reminders at a place",
                 NotificationManager.IMPORTANCE_HIGH));
         Notification hidden = new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.wave)
-                .setContentTitle("A reminder for this stop").build();
-        notices.notify(item.key, 20, new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.wave)
-                .setContentTitle("While you’re at " + place).setContentText(item.text)
-                .setStyle(new Notification.BigTextStyle().bigText(item.text))
+                .setContentTitle(keys.length == 1 ? "A reminder for this stop" : keys.length + " reminders for this stop").build();
+        notices.notify(place.id, 20, new Notification.Builder(c, CHANNEL).setSmallIcon(R.drawable.wave)
+                .setContentTitle("While you’re at " + place.name).setContentText(line)
+                .setStyle(new Notification.BigTextStyle().bigText(lines))
                 // On its own, or Android folds it under the microphone notice and hides the buttons.
-                .setGroup(item.key)
+                .setGroup(place.id)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(hidden)
                 .setContentIntent(PendingIntent.getActivity(c, 4, new Intent(c, PlacesActivity.class),
                         PendingIntent.FLAG_IMMUTABLE))
-                .addAction(button(c, "Got it", GOT, item.key))
-                .addAction(button(c, "Next time", LATER, item.key)).build());
+                .addAction(button(c, keys.length == 1 ? "Got it" : "Got them all", GOT, place.id, keys))
+                .addAction(button(c, "Next time", LATER, place.id, keys)).build());
     }
 }

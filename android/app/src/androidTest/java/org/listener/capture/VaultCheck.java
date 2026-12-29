@@ -31,13 +31,30 @@ public final class VaultCheck extends Instrumentation {
         if (!CompanionJob.sync(isolated)) throw new AssertionError(PlaceStore.load(isolated).status);
         PlaceStore s = PlaceStore.load(isolated);
         // The server also holds one reminder added on its web page.
-        if (!s.reminders.added.isEmpty() || s.reminders.at("corner market").size() != 2)
+        if (!s.reminders.added.isEmpty() || s.reminders.at(s.places.get(0).names()).size() != 2)
             throw new AssertionError("Reminders did not sync");
         PlaceStore.edit(isolated, x -> x.reminders.finish(mine));
         if (!CompanionJob.sync(isolated)) throw new AssertionError("Second sync failed");
         s = PlaceStore.load(isolated);
         if (!s.reminders.done.isEmpty() || s.reminders.list().size() != 1 || s.places.get(0).lat != 40.0)
             throw new AssertionError("Finished reminder came back");
+        // An unknown place asks once, on one notice, and never again for the same reminder.
+        android.app.NotificationManager notices = isolated.getSystemService(android.app.NotificationManager.class);
+        PlaceStore.edit(isolated, x -> { x.on = true; x.places.clear(); });
+        Arrival.strays(isolated, PlaceStore.load(isolated));
+        Thread.sleep(500);
+        if (!asked(notices)) throw new AssertionError("Unknown place was not raised");
+        notices.cancel(21);
+        Thread.sleep(500);
+        Arrival.strays(isolated, PlaceStore.load(isolated));
+        Thread.sleep(500);
+        if (asked(notices)) throw new AssertionError("Unknown place asked twice");
+    }
+
+    private static boolean asked(android.app.NotificationManager notices) {
+        for (android.service.notification.StatusBarNotification n : notices.getActiveNotifications())
+            if (n.getId() == 21) return true;
+        return false;
     }
 
     // Optional isolated integration check. Only the test process trusts the supplied

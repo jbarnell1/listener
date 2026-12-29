@@ -62,22 +62,23 @@ public final class PlacesActivity extends Screen {
         for (PlaceStore.Place p : store.places) {
             LinearLayout card = card();
             strong(text(card, p.name, 18, INK, 0));
-            rows(card, store.reminders.at(p.name));
+            if (!p.also.isEmpty()) text(card, "Also: " + String.join(", ", p.also), 13, GRAY, 2);
+            rows(card, store.reminders.at(p.names()));
             LinearLayout foot = box(card, true, 10);
             button(foot, "Add here", 0xffe7eee6, PINE, v -> addReminder(p.name));
             button(foot, "Remove place", 0xffffffff, GRAY, v -> removePlace(p));
         }
         LinkedHashMap<String, List<Reminders.Item>> loose = new LinkedHashMap<>();
         for (Reminders.Item i : store.reminders.list()) {
-            boolean known = false;
-            for (PlaceStore.Place p : store.places) known |= Reminders.same(p.name, i.place);
-            if (!known) loose.computeIfAbsent(i.place.toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(i);
+            if (!store.known(i.place)) loose.computeIfAbsent(Reminders.plain(i.place), k -> new ArrayList<>()).add(i);
         }
         for (List<Reminders.Item> items : loose.values()) {
             LinearLayout card = card();
             strong(text(card, items.get(0).place, 18, INK, 0));
-            text(card, "Not saved on this phone yet, so it can’t remind you on arrival.", 13, GRAY, 4);
+            text(card, "This phone doesn’t know where that is yet.", 13, GRAY, 4);
             rows(card, items);
+            if (!store.places.isEmpty()) button(box(card, true, 10), "Choose places", 0xffe7eee6, PINE,
+                    v -> match(items.get(0).place));
         }
         LinearLayout link = card();
         strong(text(link, "Saturday", 17, INK, 0));
@@ -104,7 +105,9 @@ public final class PlacesActivity extends Screen {
             c.setMinHeight(dp(48));
             c.setOnClickListener(v -> {
                 PlaceStore.edit(this, s -> s.reminders.finish(i.key));
-                getSystemService(android.app.NotificationManager.class).cancel(i.key, 20);
+                // A visit's notice may list this one. The rest are on this screen.
+                for (PlaceStore.Place p : PlaceStore.load(this).places)
+                    if (Reminders.calls(i.place, p.names())) Arrival.dismiss(this, p.id);
                 CompanionJob.soon(this);
                 draw();
             });
@@ -226,6 +229,26 @@ public final class PlacesActivity extends Screen {
         Arrival.watch(this);
         if (!isDestroyed()) draw();
         toast("Saved " + name);
+    }
+
+    /** "The store" can be several places. Whichever comes first reminds you. */
+    private void match(String spoken) {
+        List<PlaceStore.Place> places = PlaceStore.load(this).places;
+        String[] names = new String[places.size()];
+        boolean[] picked = new boolean[places.size()];
+        for (int i = 0; i < names.length; i++) names[i] = places.get(i).name;
+        new AlertDialog.Builder(this).setTitle("Where is “" + spoken + "”?")
+                .setMultiChoiceItems(names, picked, (d, i, on) -> picked[i] = on)
+                .setNegativeButton("Cancel", null).setPositiveButton("Save", (d, n) -> {
+                    PlaceStore.edit(this, s -> {
+                        for (int i = 0; i < picked.length; i++) {
+                            PlaceStore.Place p = s.place(places.get(i).id);
+                            if (picked[i] && p != null) p.also.add(Reminders.plain(spoken));
+                        }
+                    });
+                    getSystemService(android.app.NotificationManager.class).cancel(21);
+                    draw();
+                }).show();
     }
 
     private void removePlace(PlaceStore.Place p) {

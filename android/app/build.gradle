@@ -7,8 +7,8 @@ android {
         applicationId 'org.listener.capture'
         minSdk 31
         targetSdk 36
-        versionCode 5
-        versionName '1.4'
+        versionCode 6
+        versionName '1.5'
         // Only an explicitly configured household build migrates an existing connection.
         ['FROM','TO'].each { side ->
             def url = providers.gradleProperty("listenerMove${side}").orElse('').get()

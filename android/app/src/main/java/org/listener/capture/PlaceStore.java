@@ -11,6 +11,12 @@ final class PlaceStore {
         final String id, name;
         final double lat, lon;
         long last;
+        final LinkedHashSet<String> also = new LinkedHashSet<>(); // "the store", as spoken
+        List<String> names() {
+            List<String> all = new ArrayList<>(also);
+            all.add(0, name);
+            return all;
+        }
         Place(String id, String name, double lat, double lon, long last) {
             this.id = id; this.name = name; this.lat = lat; this.lon = lon; this.last = last;
         }
@@ -21,6 +27,7 @@ final class PlaceStore {
     private static final Object LOCK = new Object();
     final List<Place> places = new ArrayList<>();
     final Reminders reminders = new Reminders();
+    final Map<String, Long> shown = new HashMap<>();
     boolean on;
     String saturday = "", status = "";
 
@@ -37,13 +44,21 @@ final class PlaceStore {
                 JSONArray p = j.getJSONArray("places");
                 for (int i = 0; i < p.length(); i++) {
                     JSONObject o = p.getJSONObject(i);
-                    s.places.add(new Place(o.getString("id"), o.getString("name"), o.getDouble("lat"),
-                            o.getDouble("lon"), o.optLong("last")));
+                    Place place = new Place(o.getString("id"), o.getString("name"), o.getDouble("lat"),
+                            o.getDouble("lon"), o.optLong("last"));
+                    JSONArray also = o.optJSONArray("also");
+                    for (int k = 0; also != null && k < also.length(); k++) place.also.add(also.getString(k));
+                    s.places.add(place);
                 }
                 for (Reminders.Item i : items(j.getJSONArray("open"))) s.reminders.open.put(i.key, i);
                 for (Reminders.Item i : items(j.getJSONArray("added"))) s.reminders.added.put(i.key, i);
                 JSONArray d = j.getJSONArray("done");
                 for (int i = 0; i < d.length(); i++) s.reminders.done.add(d.getString(i));
+                JSONObject seen = j.optJSONObject("shown");
+                if (seen != null) for (Iterator<String> k = seen.keys(); k.hasNext(); ) {
+                    String key = k.next();
+                    s.shown.put(key, seen.getLong(key));
+                }
                 return s;
             } catch (Exception e) {
                 // Never overwrite a list that could not be read.
@@ -64,6 +79,11 @@ final class PlaceStore {
             }
             return s;
         }
+    }
+
+    boolean known(String name) {
+        for (Place p : places) if (Reminders.calls(name, p.names())) return true;
+        return false;
     }
 
     Place place(String id) {
@@ -91,8 +111,12 @@ final class PlaceStore {
         JSONArray p = new JSONArray();
         for (Place x : places)
             p.put(new JSONObject().put("id", x.id).put("name", x.name).put("lat", x.lat).put("lon", x.lon)
-                    .put("last", x.last));
+                    .put("last", x.last).put("also", new JSONArray(x.also)));
+        Set<String> live = new HashSet<>();
+        for (Reminders.Item i : reminders.list()) live.add(i.key);
+        shown.keySet().retainAll(live);
         return new JSONObject().put("on", on).put("saturday", saturday).put("status", status).put("places", p)
+                .put("shown", new JSONObject(shown))
                 .put("open", json(reminders.open.values())).put("added", json(reminders.added.values()))
                 .put("done", new JSONArray(reminders.done));
     }

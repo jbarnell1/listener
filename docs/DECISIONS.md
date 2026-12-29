@@ -11,7 +11,9 @@ Play services geofencing reports a stay of about three minutes within 150 m, so 
 polls for location and driving past does nothing. It works separately from the microphone, and
 location is off until the owner turns it on. Coordinates stay in the phone's encrypted store.
 A private Saturday planner can hold the same list, by place name and text only, and never
-learns about a visit. A reminder is finished only by the owner. Play services is a proprietary
+learns about a visit. A visit gets one notification however long the list is, and an item shows at most once a day.
+A place name the phone does not know is matched by the owner once, never guessed.
+A reminder is finished only by the owner. Play services is a proprietary
 dependency; the framework's own proximity alerts were rejected because they need frequent
 location fixes and have no concept of staying. Finishing a reminder from a purchase or from
 something Listener heard is left for later and would be off by default.

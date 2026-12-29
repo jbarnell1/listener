@@ -5,6 +5,16 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-064 - Spoken place reminders need a deliberate cue and never notify
+**2026-12-29.** "Remind me to get lemons next time I'm at the store" is tied to a place, so it
+does not belong on a task list or in Google. It passes the same gates as other voice commands:
+the one enrolled owner, a sentence that starts with a cue, no cancellation, play or private
+data, and two local model checks. "Next time" without a cue is ignored, because it is mostly
+chatter and video sign-offs. A spoken time, or a vague place such as "there", keeps the
+command an ordinary task. Another voice in the clip, a TV nearby, play or a trailing clause
+marks it for a check. Listener stores offsets into the transcript and no copy of the words.
+The private planner's refresh job reads them, and capture itself never sends a notification.
+
 ### ADR-060 - Keep Listener on the application host and lease GPU time
 **2026-12-14.** Small servers may have no CUDA device. The optional private gateway
 receives individual clips for ASR and diarization, and model prompts for extraction.

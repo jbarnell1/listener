@@ -244,6 +244,26 @@ def seed_demo(conn):
     return tid
 
 
+def keep_place(conn, tid, quote, spot, item, confidence):
+    import television
+    what, place, clear = spot
+    row = next((r for r in conn.execute(
+        "SELECT id,text FROM segments WHERE transcript_id=? AND speaker_id=? ORDER BY t_start,id",
+        (tid, item["_source_id"])) if quote in r["text"]), None)
+    if not row:
+        return
+    # Anyone else in the clip, playtime, a TV nearby or a doubt means asking first, silently.
+    others = conn.execute("SELECT 1 FROM segments WHERE transcript_id=? AND speaker_id IS NOT ? LIMIT 1",
+                          (tid, item["_source_id"])).fetchone()
+    review = (not clear or bool(others) or item["_review"] or item["_in_play"] or confidence < .92
+              or television.guarded(conn, tid))
+    base = row["text"].index(quote)
+    conn.execute("INSERT OR IGNORE INTO voice_places VALUES (?,?,?,?,?,?)",
+                 (row["id"], base + quote.index(what), len(what), base + quote.rindex(place)
+                  if quote.index(what) < quote.rindex(place) else base + quote.index(place),
+                  len(place), int(bool(review))))
+
+
 def run_for_transcript(conn, tid, verbose=False, marked=False):
     """A manual mark never substitutes for an enrolled owner's deliberate command."""
     commands = voice.commands(conn, tid)
@@ -266,6 +286,10 @@ def run_for_transcript(conn, tid, verbose=False, marked=False):
         if not checked:
             continue
         it = checked[0]
+        # A place has no date. Keep offsets for the private planner, never a task or Google.
+        if spot := voice.placed(quote):
+            keep_place(conn, tid, quote, spot, it, confidence)
+            continue
         spoken = data.get("due_text")
         due = None
         if isinstance(spoken, str) and spoken.strip() and spoken.casefold() in body.casefold():

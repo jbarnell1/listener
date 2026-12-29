@@ -5,6 +5,26 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-063 - Reminders at a place, with locations kept on the phone
+**2026-12-29.** The Android app gains saved places and reminders shown on arrival. Google
+Play services geofencing reports a stay of about three minutes within 150 m, so the app never
+polls for location and driving past does nothing. It works separately from the microphone, and
+location is off until the owner turns it on. Coordinates stay in the phone's encrypted store.
+A private Saturday planner can hold the same list, by place name and text only, and never
+learns about a visit. A reminder is finished only by the owner. Play services is a proprietary
+dependency; the framework's own proximity alerts were rejected because they need frequent
+location fixes and have no concept of staying. Finishing a reminder from a purchase or from
+something Listener heard is left for later and would be off by default.
+
+### ADR-062 - Keep listening through a low battery, restarts and the time limit
+**2026-12-29.** Refines ADR-058 and ADR-061 with an optional setting, off by default. Android
+14 and later refuse a microphone service started at boot or from the background, but a service
+that is already running keeps its access. With **Keep listening** on, a low battery, full
+storage or failing microphone therefore holds the session with the recorder released instead
+of ending it. Android restarts the service if it ends the process. A reboot or app update
+cannot be recovered without the owner, so a notification offers one tap to resume. A manual
+pause survives all of these, Stop clears the request, and trials never restart.
+
 ### ADR-061 - Distinguish a manual microphone pause from ending a session
 **2026-12-14.** Keep the existing foreground session and its notification during manual
 pause. Release the recorder, finish the clip, clear lead-in and marks, and require an

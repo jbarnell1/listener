@@ -6,6 +6,11 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 final class Protocol {
+    /** An HTTPS app address with an optional path, and nothing else in it. */
+    static String origin(String input) {
+        return endpoint(input).replaceAll("/ingest$", "");
+    }
+
     static String endpoint(String input) {
         String url = input.trim().replaceAll("/+$", "");
         URI uri = URI.create(url);

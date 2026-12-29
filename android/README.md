@@ -32,7 +32,46 @@ is needed. Android chooses the active microphone, so check the input if a headse
    The notification shows the interruption and the service resumes automatically
    when Android clears it. Pause during a hold to prevent resumption. Short or
    unreported playback and speech from external speakers can still be captured.
-   A regular session ends after 12 hours, at 20% battery or when storage is low.
+   A regular session ends after 12 hours, at 20% battery or when storage is low,
+   unless **Keep listening** is on.
+
+## Keep listening
+
+Turn on **Keep listening** to have a session wait instead of ending (ADR-062):
+
+| What happened | What Listener does |
+|---|---|
+| Battery at 20% | Turns the mic off and waits. Resumes at 25%, or above 20% on a charger. |
+| Storage full, or the mic keeps failing | Waits and tries again. |
+| 12 hours passed | Keeps going. |
+| Android ended the app | Restarts, or shows a notification if Android refuses. |
+| Phone restarted or app updated | Shows **Listener is off**. Tap **Resume listening**. |
+
+Android does not allow an app to turn the microphone on by itself after a restart, so that
+last case needs one tap. Opening the app also resumes. Pause and Stop are never undone.
+Force-stopping the app in Android settings ends everything until you open it again.
+
+## Places and reminders
+
+**Places and reminders** shows a note when you arrive somewhere, such as a shopping item at a
+store. It works whether or not Listener is recording, and is off until you turn it on.
+
+1. Tap **Save a place** while you are there, or type its address. An address lookup goes to
+   your phone's map service.
+2. Add a reminder to the place.
+3. Turn on **Remind me when I arrive** and choose **Allow all the time** for location.
+
+After about three minutes within 150 m, each waiting reminder appears with **Got it** and
+**Next time**. A place prompts at most once every two hours. Android can take a few more
+minutes to notice an arrival. Contents are hidden on the lock screen if your phone hides
+sensitive notifications.
+
+Places and their coordinates are encrypted on the phone, never uploaded, and not backed up.
+No visits are recorded beyond the time of the last prompt for each place. Optionally, connect
+a private [Saturday](https://github.com/jbarnell1/saturday-planner) server to share the list.
+Only place names and reminder text are sent, over HTTPS, and your private network identifies
+you. Use the same place name in both. The phone syncs about hourly and after each change, and
+keeps changes made offline. See ADR-063.
 
 ## Power and recording quality
 

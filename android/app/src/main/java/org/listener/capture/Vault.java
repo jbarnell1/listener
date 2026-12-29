@@ -58,6 +58,13 @@ final class Vault {
         return c.doFinal(blob, 12, blob.length - 12);
     }
 
+    /** Small private records kept beside the pairing, such as saved places. Null when absent. */
+    byte[] load(String name) throws Exception {
+        File file = new File(dir, name);
+        return file.isFile() ? read(file) : null;
+    }
+    void save(String name, byte[] bytes) throws Exception { write(new File(dir, name), bytes); }
+
     private File config() { return new File(dir, "connection"); }
     boolean paired() { return config().isFile(); }
     JSONObject connection() throws Exception {

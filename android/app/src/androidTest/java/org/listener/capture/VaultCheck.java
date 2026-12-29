@@ -11,17 +11,38 @@ import java.util.Random;
 /** Uses an isolated cache directory. Never touches a paired installation. */
 public final class VaultCheck extends Instrumentation {
     private String testCert;
-    private boolean playback;
+    private boolean playback, saturday;
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         testCert = arguments.getString("loopbackCert");
         playback = "yes".equals(arguments.getString("playback"));
+        saturday = "yes".equals(arguments.getString("saturday"));
         start();
+    }
+
+    /** Place reminders against a real Saturday server on localhost, with invented rows. */
+    private static void reminders(android.content.Context isolated) throws Exception {
+        String mine = "a".repeat(32);
+        PlaceStore.edit(isolated, s -> {
+            s.saturday = "https://localhost:18346";
+            s.places.add(new PlaceStore.Place("p", "Corner market", 40.0, -100.0, 0));
+            s.reminders.add(mine, "Corner market", "Lemons");
+        });
+        if (!CompanionJob.sync(isolated)) throw new AssertionError(PlaceStore.load(isolated).status);
+        PlaceStore s = PlaceStore.load(isolated);
+        // The server also holds one reminder added on its web page.
+        if (!s.reminders.added.isEmpty() || s.reminders.at("corner market").size() != 2)
+            throw new AssertionError("Reminders did not sync");
+        PlaceStore.edit(isolated, x -> x.reminders.finish(mine));
+        if (!CompanionJob.sync(isolated)) throw new AssertionError("Second sync failed");
+        s = PlaceStore.load(isolated);
+        if (!s.reminders.done.isEmpty() || s.reminders.list().size() != 1 || s.places.get(0).lat != 40.0)
+            throw new AssertionError("Finished reminder came back");
     }
 
     // Optional isolated integration check. Only the test process trusts the supplied
     // self-signed localhost certificate. Production code always uses platform trust.
-    private void loopback(String key) throws Exception {
+    private void trustLoopback() throws Exception {
         java.security.KeyStore local = java.security.KeyStore.getInstance("PKCS12");
         local.load(null, null);
         byte[] der = android.util.Base64.decode(testCert, android.util.Base64.DEFAULT);
@@ -33,6 +54,9 @@ public final class VaultCheck extends Instrumentation {
         javax.net.ssl.SSLContext context = javax.net.ssl.SSLContext.getInstance("TLS");
         context.init(null, factory.getTrustManagers(), null);
         javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(context.getSocketFactory());
+    }
+    private void loopback(String key) throws Exception {
+        trustLoopback();
         org.json.JSONObject cfg = new org.json.JSONObject().put("device", "test").put("key", key)
                 .put("url", "https://localhost:18346/ingest");
         Segmenter gate = new Segmenter((audio, marked) -> {
@@ -105,9 +129,15 @@ public final class VaultCheck extends Instrumentation {
                 throw new AssertionError("Tampered data accepted");
             } catch (java.security.GeneralSecurityException expected) { /* integrity verified */ }
             Files.delete(clip.toPath());
-            if (testCert != null) loopback(key);
+            if (saturday) {
+                trustLoopback();
+                reminders(new android.content.ContextWrapper(getTargetContext()) {
+                    @Override public File getNoBackupFilesDir() { return temp; }
+                });
+                result.putString("saturday", "PASS place reminders");
+            } else if (testCert != null) loopback(key);
             result.putString("result", "PASS encrypted queue, pairing and integrity" +
-                    (testCert == null ? "" : ", HTTPS ingest"));
+                    (testCert == null || saturday ? "" : ", HTTPS ingest"));
             finish(Activity.RESULT_OK, result);
         } catch (Throwable e) {
             result.putString("result", android.util.Log.getStackTraceString(e));

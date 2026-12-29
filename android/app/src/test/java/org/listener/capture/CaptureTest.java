@@ -24,6 +24,50 @@ public class CaptureTest {
         assertEquals(url, Protocol.migrated(url, original, target + "/other"));
     }
 
+    @Test public void lowBatteryHoldsThenReleasesWithoutFlapping() {
+        assertFalse(Limits.batteryHold(false, 21, false));
+        assertTrue(Limits.batteryHold(false, 20, false));
+        assertTrue(Limits.batteryHold(true, 20, true));   // charging, still too low
+        assertTrue(Limits.batteryHold(true, 21, false));  // not enough to spare
+        assertFalse(Limits.batteryHold(true, 21, true));
+        assertFalse(Limits.batteryHold(true, 25, false));
+        assertTrue(Limits.batteryHold(true, -1, false));  // unknown level changes nothing
+    }
+
+    @Test public void remindersSurviveOfflineEditsAndLateReplies() {
+        Reminders r = new Reminders();
+        r.add("a", " Corner  market ", "Lemons");
+        r.add("b", "Library", "Return books");
+        assertEquals("Lemons", r.at("corner market").get(0).text);
+        // "c" is added and "b" finished while a request holding only "a" and "b" is in flight.
+        ArrayList<String> sent = new ArrayList<>(r.added.keySet());
+        r.add("c", "Library", "Ask about story hour");
+        r.finish("b");
+        r.confirm(sent, new ArrayList<>(), Arrays.asList(new Reminders.Item("a", "Corner market", "Lemons"),
+                new Reminders.Item("b", "Library", "Return books")));
+        assertEquals(2, r.list().size());
+        assertEquals("Ask about story hour", r.at("Library").get(0).text);
+        assertTrue(r.done.contains("b"));     // still to be sent
+        r.confirm(Arrays.asList("c"), Arrays.asList("b"), Arrays.asList(
+                new Reminders.Item("a", "Corner market", "Lemons"),
+                new Reminders.Item("c", "Library", "Ask about story hour")));
+        assertTrue(r.added.isEmpty() && r.done.isEmpty());
+        assertEquals(2, r.list().size());
+    }
+
+    @Test public void oneArrivalPerVisit() {
+        long hour = 3600_000L, now = 100 * hour;
+        assertTrue(Reminders.arrived(now, 0));
+        assertFalse(Reminders.arrived(now, now - hour));
+        assertTrue(Reminders.arrived(now, now - 2 * hour));
+        assertTrue(Reminders.arrived(now, now + hour)); // the clock was set back
+    }
+
+    @Test public void saturdayAddressIsHttpsWithoutExtras() {
+        assertEquals("https://example.org/app", Protocol.origin(" https://example.org/app/ "));
+        assertThrows(IllegalArgumentException.class, () -> Protocol.origin("http://example.org"));
+    }
+
     private void frames(int n, int volume) throws Exception {
         short[] samples = new short[Segmenter.FRAME];
         Arrays.fill(samples, (short) volume);

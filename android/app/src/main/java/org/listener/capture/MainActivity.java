@@ -5,7 +5,6 @@ import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.*;
-import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.text.InputType;
 import android.view.*;
@@ -13,9 +12,7 @@ import android.widget.*;
 import java.util.Locale;
 import org.json.JSONObject;
 
-public final class MainActivity extends Activity {
-    private static final int PAPER = 0xfff6f6ef, PINE = 0xff123e36, MINT = 0xffb7f2ce,
-            GRAY = 0xff546962, INK = 0xff142f28, CLOUD = 0xffdcebe2;
+public final class MainActivity extends Screen {
     private TextView mode, heading, desc, clock, change, count, last, queue, info, badge, filtered;
     private Button primary, secondary, sync, setup;
     private Vault vault;
@@ -24,73 +21,11 @@ public final class MainActivity extends Activity {
     private String pending;
     private boolean showingPaused;
 
-    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-    private GradientDrawable shape(int color, int r) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(r));
-        return d;
-    }
-    private LinearLayout box(LinearLayout parent, boolean row, int top) {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        layout.setGravity(Gravity.CENTER_VERTICAL);
-        if (parent != null) add(parent, layout, top);
-        return layout;
-    }
-    private void add(LinearLayout parent, View child, int top) {
-        boolean row = parent.getOrientation() == LinearLayout.HORIZONTAL;
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(row ? 0 : -1, -2, row ? 1 : 0);
-        lp.topMargin = dp(top);
-        if (row && parent.getChildCount() > 0) lp.leftMargin = dp(8);
-        parent.addView(child, lp);
-    }
-    private TextView text(LinearLayout parent, String label, int size, int color, int top) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setLineSpacing(dp(2), 1);
-        add(parent, t, top);
-        return t;
-    }
-    private void strong(TextView v) { v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL)); }
-    private Button button(LinearLayout parent, String title, int fill, int ink, View.OnClickListener action) {
-        Button b = new Button(this);
-        b.setText(title);
-        b.setTextSize(15);
-        b.setAllCaps(false);
-        b.setTextColor(ink);
-        b.setBackground(shape(fill, 27));
-        b.setMinHeight(dp(52));
-        b.setPadding(dp(10), dp(6), dp(10), dp(6));
-        b.setOnClickListener(action);
-        add(parent, b, 0);
-        return b;
-    }
-    private TextView stat(LinearLayout row, String title) {
-        LinearLayout col = box(row, false, 0);
-        TextView t = text(col, "", 20, INK, 0);
-        strong(t);
-        text(col, title, 12, GRAY, 2);
-        return t;
-    }
-
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        getWindow().setDecorFitsSystemWindows(false);
         vault = new Vault(this);
         prefs = getSharedPreferences("session", MODE_PRIVATE);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(PAPER);
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
-            Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(i.left, i.top, i.right, i.bottom);
-            return insets;
-        });
-        LinearLayout page = box(null, false, 0);
-        page.setPadding(dp(20), dp(16), dp(20), dp(24));
-        scroll.addView(page);
+        LinearLayout page = page();
         LinearLayout bar = box(page, true, 0);
         TextView logo = text(bar, "Listener", 25, PINE, 0);
         logo.setTypeface(Typeface.SERIF, Typeface.BOLD);
@@ -139,6 +74,23 @@ public final class MainActivity extends Activity {
         strong(filtered);
         info = text(page, "", 13, GRAY, 8);
 
+        Switch keep = new Switch(this);
+        keep.setText("Keep listening");
+        keep.setTextSize(17);
+        keep.setTextColor(INK);
+        keep.setMinHeight(dp(48));
+        keep.setChecked(prefs.getBoolean("keep", false));
+        keep.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("keep", on)
+                    .putBoolean("wanted", on && CaptureService.active && !CaptureService.trial).apply();
+            if (CaptureService.active) send("refresh");
+            else if (!on) Resume.clear(this);
+        });
+        add(page, keep, 18);
+        text(page, "Waits out a low battery and picks up again once charged, with no 12-hour limit. "
+                + "After a phone restart, Android needs one tap on a notification first. "
+                + "Pause and Stop still stay off until you say otherwise.", 13, GRAY, 0);
+
         LinearLayout connection = box(page, false, 20);
         connection.setPadding(dp(18), dp(18), dp(18), dp(18));
         connection.setBackground(shape(0xffe7eee6, 22));
@@ -150,9 +102,11 @@ public final class MainActivity extends Activity {
             SyncJob.schedule(this, true);
             toast("Sync requested on unmetered Wi-Fi");
         });
+        LinearLayout more = box(page, true, 20);
+        button(more, "Places and reminders", 0xffe7eee6, PINE,
+                v -> startActivity(new Intent(this, PlacesActivity.class)));
         text(page, "Only record with everyone’s permission. Pause before private conversations. "
                 + "TV voices and some noise can still trigger capture.", 13, GRAY, 18);
-        setContentView(scroll);
     }
 
     private final Runnable update = new Runnable() {
@@ -191,9 +145,10 @@ public final class MainActivity extends Activity {
             filtered.setText(scanned == 0 ? "On-device speech detection" : String.format(Locale.ROOT,
                     "%.1f s %s  ·  %.0f%% filtered out", kept / 10.0,
                     test ? "would be kept" : "selected", 100.0 * (scanned - kept) / scanned));
-            info.setText((test ? "Trial clips are discarded. " : "") +
-                    "Battery includes all phone use. Recording stops at 20% or after " +
-                    (live && test ? "1 hour." : "12 hours."));
+            info.setText((test ? "Trial clips are discarded. " : "") + "Battery includes all phone use. " +
+                    (Resume.keep(MainActivity.this) && !(live && test)
+                            ? "Listening waits at 20% and resumes at 25%, or sooner on a charger."
+                            : "Recording stops at 20% or after " + (live && test ? "1 hour." : "12 hours.")));
             int n = vault.files().length;
             queue.setText(!paired ? "No server connected. You can run a trial offline." :
                     n == 0 ? prefs.getString("sync", "Connection saved") + " · Queue empty" :
@@ -211,6 +166,8 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(update);
         update.run();
         SyncJob.schedule(this, false);
+        Resume.whenVisible(this);
+        try { Arrival.recover(this); } catch (IllegalStateException e) { /* The Places screen explains it. */ }
     }
     @Override protected void onPause() {
         handler.removeCallbacks(update);
@@ -220,9 +177,8 @@ public final class MainActivity extends Activity {
     private void send(String action) {
         startService(new Intent(this, CaptureService.class).setAction(action));
     }
-    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
     private void requestStart(String action) {
-        if (CaptureService.battery(this) <= 20) { toast("Charge above 20% to begin"); return; }
+        if (CaptureService.battery(this) <= Limits.STOP_AT && !("start".equals(action) && Resume.keep(this))) { toast("Charge above 20% to begin"); return; }
         pending = action;
         if (!prefs.getBoolean("consent", false)) {
             new AlertDialog.Builder(this).setTitle("Before turning on the mic")
@@ -256,16 +212,6 @@ public final class MainActivity extends Activity {
         if (grants.length > 0) permissions();
     }
 
-    private EditText field(LinearLayout box, String hint, int flags) {
-        EditText edit = new EditText(this);
-        edit.setHint(hint);
-        edit.setSingleLine();
-        edit.setInputType(InputType.TYPE_CLASS_TEXT | flags);
-        edit.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        edit.setSaveEnabled(false);
-        add(box, edit, 10);
-        return edit;
-    }
     private void confirmDiscard() {
         new AlertDialog.Builder(this).setTitle("Delete unsent clips?")
                 .setMessage("This permanently deletes the clips waiting on this phone. Uploads already in progress may finish. Server copies are unaffected.")

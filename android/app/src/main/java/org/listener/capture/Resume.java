@@ -35,7 +35,7 @@ final class Resume {
         notices.createNotificationChannel(new NotificationChannel(CHANNEL, "Listening was interrupted",
                 NotificationManager.IMPORTANCE_DEFAULT));
         boolean held = prefs(c).getBoolean("held", false);
-        PendingIntent open = PendingIntent.getActivity(c, 1, new Intent(c, MainActivity.class),
+        PendingIntent open = PendingIntent.getActivity(c, 1, new Intent(c, ListenerActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
         PendingIntent start = PendingIntent.getForegroundService(c, 2,
                 new Intent(c, CaptureService.class).setAction("start"), PendingIntent.FLAG_IMMUTABLE);

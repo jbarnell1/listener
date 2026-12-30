@@ -51,9 +51,39 @@ Android does not allow an app to turn the microphone on by itself after a restar
 last case needs one tap. Opening the app also resumes. Pause and Stop are never undone.
 Force-stopping the app in Android settings ends everything until you open it again.
 
+## Screens
+
+| Screen | What it does |
+|---|---|
+| **Today** | One suggestion, anything urgent, your list, what is coming up, a reading |
+| **Remember** | Saves a thought, moment, task, preference or prayer, even offline |
+| **Places** | Reminders for a place |
+| **Listener** | Recording |
+| **Settings** | Saturday address, notifications, automatic finishing |
+
+Today needs a private [Saturday](https://github.com/jbarnell1/saturday-planner) server with
+`/api/companion/day`. With an older one, Today says it needs an update and Places keeps syncing.
+Recording never depends on Saturday, and reminders never depend on recording.
+
+## Personal notifications
+
+Off at first, so your server keeps using ntfy. In **Settings**, turn on **Show them on this
+phone** and tap **It works** on the test notification. The phone then shows a reminder only after
+Saturday agrees that ntfy will not. If the phone goes quiet, ntfy steps in after 20 minutes.
+
+- Reminders, Family schedule, Reminders at a place, Scripture (WEB) and Thoughtful suggestions
+  are separate Android notification types with their own sounds.
+- They are set from an encrypted copy on the phone, so they work with no signal and are set
+  again after a restart or an update.
+- **Allow on-time reminders** lets Android show them to the minute. Without it they can be about
+  ten minutes late.
+- **Hide from the lock screen** is on at first.
+
+See ADR-065.
+
 ## Places and reminders
 
-**Places and reminders** shows a note when you arrive somewhere, such as a shopping item at a
+**Places** shows a note when you arrive somewhere, such as a shopping item at a
 store. It works whether or not Listener is recording, and is off until you turn it on.
 
 1. Tap **Save a place** while you are there, or type its address. An address lookup goes to
@@ -67,9 +97,15 @@ and the same reminder at most once a day. Android can take a few more
 minutes to notice an arrival. Contents are hidden on the lock screen if your phone hides
 sensitive notifications.
 
+Tap **What kind of place?** to mark home, work, shopping, fuel, a pickup, church or friends. Then
+Saturday can offer one card that fits, such as a pickup on leaving work or supper on reaching
+home. Leaving counts only after a real stop. After a fuel stop with an open fuel reminder, the
+phone asks **Did you fill up?** and finishes it only if you say yes. Optional cards stop at three
+a day and keep to 7 AM to 9 PM.
+
 Places and their coordinates are encrypted on the phone, never uploaded, and not backed up.
-No visits are recorded beyond the time of the last prompt for each place. Optionally, connect
-a private [Saturday](https://github.com/jbarnell1/saturday-planner) server to share the list.
+No visits are recorded beyond the time of the last prompt for each place and, while you are there, when you arrived. Optionally, connect
+Saturday in **Settings** to share the list.
 Only place names and reminder text are sent, over HTTPS, and your private network identifies
 you. Capitals and a leading "the" do not matter. If a reminder names a place this phone does
 not know, such as "the store", you get one silent notice. **Choose places** links the name to one

@@ -22,7 +22,7 @@ public final class VaultCheck extends Instrumentation {
 
     /** Place reminders against a real Saturday server on localhost, with invented rows. */
     private static void reminders(android.content.Context isolated) throws Exception {
-        String mine = "a".repeat(32);
+        String mine = DayStore.id();
         PlaceStore.edit(isolated, s -> {
             s.saturday = "https://localhost:18346";
             s.places.add(new PlaceStore.Place("p", "Corner market", 40.0, -100.0, 0));
@@ -148,10 +148,20 @@ public final class VaultCheck extends Instrumentation {
             Files.delete(clip.toPath());
             if (saturday) {
                 trustLoopback();
-                reminders(new android.content.ContextWrapper(getTargetContext()) {
+                android.content.Context isolated = new android.content.ContextWrapper(getTargetContext()) {
                     @Override public File getNoBackupFilesDir() { return temp; }
-                });
-                result.putString("saturday", "PASS place reminders");
+                };
+                java.util.TimeZone zone = java.util.TimeZone.getDefault();
+                try {
+                    // Optional prompts keep daytime hours, so the check always runs at noon.
+                    int hour = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).get(java.util.Calendar.HOUR_OF_DAY);
+                    java.util.TimeZone.setDefault(new java.util.SimpleTimeZone((12 - hour) * 3600_000, "noon"));
+                    reminders(isolated);
+                    DayCheck.handover(isolated);
+                    DayCheck.alerts(isolated);
+                    DayCheck.moments(isolated);
+                } finally { java.util.TimeZone.setDefault(zone); }
+                result.putString("saturday", "PASS place reminders, handover, alerts and place moments");
             } else if (testCert != null) loopback(key);
             result.putString("result", "PASS encrypted queue, pairing and integrity" +
                     (testCert == null || saturday ? "" : ", HTTPS ingest"));

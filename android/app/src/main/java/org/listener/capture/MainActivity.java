@@ -1,266 +1,209 @@
 package org.listener.capture;
 
-import android.Manifest;
-import android.app.*;
 import android.content.*;
-import android.content.pm.PackageManager;
-import android.graphics.*;
+import android.graphics.Paint;
 import android.os.*;
-import android.text.InputType;
-import android.view.*;
+import android.view.View;
 import android.widget.*;
-import java.util.Locale;
-import org.json.JSONObject;
+import java.text.DateFormat;
+import java.util.*;
+import org.json.*;
 
+/** Today: one thing worth doing, anything urgent, then the rest. Readable with no signal. */
 public final class MainActivity extends Screen {
-    private TextView mode, heading, desc, clock, change, count, last, queue, info, badge, filtered;
-    private Button primary, secondary, sync, setup;
-    private Vault vault;
-    private SharedPreferences prefs;
+    private LinearLayout page;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private String pending;
-    private boolean showingPaused;
+    private long drawn = -1;
+    private String drawnStatus = "";
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        vault = new Vault(this);
-        prefs = getSharedPreferences("session", MODE_PRIVATE);
-        LinearLayout page = page();
-        LinearLayout bar = box(page, true, 0);
-        TextView logo = text(bar, "Listener", 25, PINE, 0);
-        logo.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        badge = text(bar, "", 13, GRAY, 0);
-        badge.setGravity(Gravity.END);
-
-        LinearLayout card = box(page, false, 24);
-        card.setPadding(dp(24), dp(22), dp(24), dp(22));
-        card.setBackground(shape(PINE, 30));
-        LinearLayout top = box(card, true, 0);
-        mode = text(top, "", 12, MINT, 0);
-        mode.setLetterSpacing(.12f);
-        ImageView wave = new ImageView(this);
-        wave.setImageResource(R.drawable.wave);
-        wave.setColorFilter(MINT);
-        wave.setScaleType(ImageView.ScaleType.FIT_END);
-        add(top, wave, 0);
-        heading = text(card, "", 34, PAPER, 22);
-        heading.setTypeface(Typeface.SERIF);
-        desc = text(card, "", 15, CLOUD, 8);
-        LinearLayout buttons = box(card, true, 24);
-        primary = button(buttons, "", MINT, INK, v -> {
-            if (CaptureService.active) send(showingPaused ? "resume" : "pause");
-            else if (vault.paired()) requestStart("start");
-            else configure();
-        });
-        secondary = button(buttons, "", 0xff29594f, PAPER, v -> {
-            if (!CaptureService.active) requestStart("trial");
-            else if (CaptureService.trial || showingPaused) send("stop");
-            else if (CaptureService.paused) return;
-            else {
-                send("mark");
-                toast("Marked this clip and the next 15 seconds");
-            }
-        });
-
-        last = text(page, "", 17, INK, 24);
-        strong(last);
-        LinearLayout stats = box(page, true, 12);
-        stats.setBackground(shape(Color.WHITE, 20));
-        stats.setPadding(dp(16), dp(16), dp(12), dp(16));
-        clock = stat(stats, "Duration");
-        change = stat(stats, "Phone battery");
-        count = stat(stats, "Clips");
-        filtered = text(page, "", 14, PINE, 10);
-        strong(filtered);
-        info = text(page, "", 13, GRAY, 8);
-
-        Switch keep = new Switch(this);
-        keep.setText("Keep listening");
-        keep.setTextSize(17);
-        keep.setTextColor(INK);
-        keep.setMinHeight(dp(48));
-        keep.setChecked(prefs.getBoolean("keep", false));
-        keep.setOnCheckedChangeListener((v, on) -> {
-            prefs.edit().putBoolean("keep", on)
-                    .putBoolean("wanted", on && CaptureService.active && !CaptureService.trial).apply();
-            if (CaptureService.active) send("refresh");
-            else if (!on) Resume.clear(this);
-        });
-        add(page, keep, 18);
-        text(page, "Waits out a low battery and picks up again once charged, with no 12-hour limit. "
-                + "After a phone restart, Android needs one tap on a notification first. "
-                + "Pause and Stop still stay off until you say otherwise.", 13, GRAY, 0);
-
-        LinearLayout connection = box(page, false, 20);
-        connection.setPadding(dp(18), dp(18), dp(18), dp(18));
-        connection.setBackground(shape(0xffe7eee6, 22));
-        strong(text(connection, "Homelab", 17, INK, 0));
-        queue = text(connection, "", 14, GRAY, 6);
-        LinearLayout actions = box(connection, true, 16);
-        setup = button(actions, "Connection", Color.WHITE, PINE, v -> configure());
-        sync = button(actions, "Sync now", PINE, PAPER, v -> {
-            SyncJob.schedule(this, true);
-            toast("Sync requested on unmetered Wi-Fi");
-        });
-        LinearLayout more = box(page, true, 20);
-        button(more, "Places and reminders", 0xffe7eee6, PINE,
-                v -> startActivity(new Intent(this, PlacesActivity.class)));
-        text(page, "Only record with everyone’s permission. Pause before private conversations. "
-                + "TV voices and some noise can still trigger capture.", 13, GRAY, 18);
+        page = page();
     }
 
-    private final Runnable update = new Runnable() {
+    private final Runnable watch = new Runnable() {
         @Override public void run() {
-            boolean live = CaptureService.active, paired = vault.paired();
-            boolean test = live ? CaptureService.trial : prefs.getBoolean("trial", false);
-            long secs = (live ? SystemClock.elapsedRealtime() - CaptureService.start :
-                    prefs.getLong("elapsed", 0)) / 1000;
-            int percent = CaptureService.battery(MainActivity.this);
-            badge.setText("Battery  " + percent + "%");
-            String reason = CaptureService.state != null ? CaptureService.state : prefs.getString("state", "");
-            String waiting = live ? CaptureService.waiting : null;
-            boolean paused = live && CaptureService.paused;
-            showingPaused = paused;
-            mode.setText(paused ? "MIC OFF" : waiting != null ? "AUTO-RESUME" : live ? "MIC ON" : "MIC OFF");
-            heading.setText(paused ? "Paused" : waiting != null ? waiting : live ? (test ? "Battery trial" :
-                    CaptureService.capturing ? "Capturing speech" : "Listening") :
-                    ("Paused".equals(reason) ? "Paused" : paired ? "Ready to listen" : "Start here"));
-            desc.setText(paused ? "The microphone is off. Resume here or from the notification. Session limits still apply."
-                    : waiting != null ? "Skipping audio. Listener will resume automatically. Tap Pause to keep it off."
-                    : live ? test ? "Trial audio is discarded. This trial ends after an hour."
-                    : "Speech detection runs here. Clips sync over Wi-Fi. Media playback pauses capture."
-                    : paired ? "Start a new session or run a one-hour trial without saving new audio."
-                    : "Connect your server or try the microphone for an hour without saving audio.");
-            primary.setText(paused ? "Resume" : live ? "Pause" : paired ? "Start" : "Connect");
-            secondary.setVisibility(waiting != null && !test ? View.GONE : View.VISIBLE);
-            secondary.setText(paused ? "Stop" : live ? test ? "End trial" : "Remember" : "Battery trial");
-            last.setText(live ? "This session" : reason.isEmpty() ? "Session summary" : reason);
-            clock.setText(String.format(Locale.ROOT, "%d:%02d:%02d", secs/3600, secs/60%60, secs%60));
-            int begin = live ? CaptureService.initial : prefs.getInt("initial", -1);
-            int end = live ? percent : prefs.getInt("end", 0);
-            change.setText(begin < 0 ? "–" : begin + "→" + end + "%");
-            count.setText(String.valueOf(live ? CaptureService.clips : prefs.getInt("clips", 0)));
-            int scanned = live ? CaptureService.analyzed : prefs.getInt("analyzed", 0);
-            int kept = live ? CaptureService.selected : prefs.getInt("selected", 0);
-            filtered.setText(scanned == 0 ? "On-device speech detection" : String.format(Locale.ROOT,
-                    "%.1f s %s  ·  %.0f%% filtered out", kept / 10.0,
-                    test ? "would be kept" : "selected", 100.0 * (scanned - kept) / scanned));
-            info.setText((test ? "Trial clips are discarded. " : "") + "Battery includes all phone use. " +
-                    (Resume.keep(MainActivity.this) && !(live && test)
-                            ? "Listening waits at 20% and resumes at 25%, or sooner on a charger."
-                            : "Recording stops at 20% or after " + (live && test ? "1 hour." : "12 hours.")));
-            int n = vault.files().length;
-            queue.setText(!paired ? "No server connected. You can run a trial offline." :
-                    n == 0 ? prefs.getString("sync", "Connection saved") + " · Queue empty" :
-                    n + " waiting · " + prefs.getString("sync", "Unmetered Wi-Fi only"));
-            sync.setEnabled(n > 0);
-            sync.setAlpha(n > 0 ? 1 : .45f);
-            setup.setEnabled(!live);
-            setup.setAlpha(live ? .45f : 1);
-            handler.postDelayed(this, 1000);
+            try {
+                DayStore s = DayStore.load(MainActivity.this);
+                if (s.synced != drawn || !s.status.equals(drawnStatus)) draw();
+            } catch (IllegalStateException e) { /* Shown by draw(). */ }
+            handler.postDelayed(this, 1500);
         }
     };
 
     @Override protected void onResume() {
         super.onResume();
-        handler.removeCallbacks(update);
-        update.run();
         SyncJob.schedule(this, false);
         Resume.whenVisible(this);
-        try { Arrival.recover(this); } catch (IllegalStateException e) { /* The Places screen explains it. */ }
+        draw();
+        handler.postDelayed(watch, 1500);
     }
     @Override protected void onPause() {
-        handler.removeCallbacks(update);
+        handler.removeCallbacks(watch);
         super.onPause();
     }
 
-    private void send(String action) {
-        startService(new Intent(this, CaptureService.class).setAction(action));
-    }
-    private void requestStart(String action) {
-        if (CaptureService.battery(this) <= Limits.STOP_AT && !("start".equals(action) && Resume.keep(this))) { toast("Charge above 20% to begin"); return; }
-        pending = action;
-        if (!prefs.getBoolean("consent", false)) {
-            new AlertDialog.Builder(this).setTitle("Before turning on the mic")
-                    .setMessage("Get permission from everyone present. A battery trial discards new audio. "
-                            + "Listening resumes after media or mic interruptions. A regular session sends speech clips to your server, where configured integrations may share extracted information.")
-                    .setPositiveButton("I understand", (d, n) -> {
-                        prefs.edit().putBoolean("consent", true).apply();
-                        permissions();
-                    }).setNegativeButton("Cancel", null).show();
-        } else permissions();
-    }
-    private void permissions() {
-        String[] wanted = Build.VERSION.SDK_INT >= 33 ?
-                new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS}
-                : new String[]{Manifest.permission.RECORD_AUDIO};
-        for (String p : wanted) if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(wanted, 1);
-            return;
-        }
-        if (pending != null) {
-            startForegroundService(new Intent(this, CaptureService.class).setAction(pending));
-            pending = null;
-        }
-    }
-    @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
-        super.onRequestPermissionsResult(code, names, grants);
-        for (int g : grants) if (g != PackageManager.PERMISSION_GRANTED) {
-            toast("Allow microphone and notifications in Android app settings");
-            return;
-        }
-        if (grants.length > 0) permissions();
+    private void press(String key, String action) {
+        Alerts.press(this, key, action);
+        draw();
     }
 
-    private void confirmDiscard() {
-        new AlertDialog.Builder(this).setTitle("Delete unsent clips?")
-                .setMessage("This permanently deletes the clips waiting on this phone. Uploads already in progress may finish. Server copies are unaffected.")
-                .setNegativeButton("Keep", null).setPositiveButton("Delete", (d, n) -> {
-                    if (CaptureService.active) return;
-                    SyncJob.cancel(this);
-                    for (java.io.File file : vault.files()) {
-                        if (!file.delete() && file.exists()) { toast("Could not delete every clip"); return; }
-                    }
-                    prefs.edit().remove("sync").apply();
-                    toast("Queue cleared");
-                }).show();
+    private void draw() {
+        page.removeAllViews();
+        title(page, "Today");
+        try { draw(DayStore.load(this), PlaceStore.load(this)); }
+        catch (IllegalStateException | JSONException e) {
+            text(page, "Today could not be opened on this phone. Listener and its queue are not affected.", 16, INK, 12);
+        }
     }
 
-    private void configure() {
-        LinearLayout form = box(null, false, 0);
-        form.setPadding(dp(22), 0, dp(22), dp(10));
-        text(form, "Open Listener → Settings → Device keys. Issue a new key just for this phone.", 14, GRAY, 10);
-        EditText url = field(form, "HTTPS dashboard URL", InputType.TYPE_TEXT_VARIATION_URI);
-        EditText device = field(form, "Device ID", InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        EditText key = field(form, "64-character device key", InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        if (vault.paired()) try {
-            JSONObject cfg = vault.connection();
-            url.setText(cfg.getString("url"));
-            device.setText(cfg.getString("device"));
-        } catch (Exception e) { toast("Could not open saved connection"); }
-        else device.setText("phone-01");
-        TextView error = text(form, "", 13, 0xff952e17, 6);
-        ScrollView scroller = new ScrollView(this);
-        scroller.addView(form);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Connect Listener").setView(scroller)
-                .setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        if (vault.files().length > 0) dialog.setButton(DialogInterface.BUTTON_NEUTRAL, "Clear queue",
-                (d, which) -> confirmDiscard());
-        dialog.show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            try {
-                vault.pair(url.getText().toString(), device.getText().toString().trim(), key.getText().toString().trim());
-                key.getText().clear();
-                prefs.edit().remove("sync").apply();
-                dialog.dismiss();
-                SyncJob.schedule(this, true);
-                toast("Saved. The first upload will check your connection.");
-            } catch (IllegalStateException e) {
-                error.setText("Sync pending clips before changing the destination.");
-            } catch (Exception e) {
-                error.setText("Check the HTTPS address, device ID and 64-character key.");
+    private void draw(DayStore s, PlaceStore places) throws JSONException {
+        drawn = s.synced;
+        drawnStatus = s.status;
+        long now = System.currentTimeMillis();
+        JSONObject t = s.today;
+        boolean fresh = s.fresh(now);
+        text(page, DateFormat.getDateInstance(DateFormat.FULL).format(new Date(now)), 15, GRAY, 2);
+        if (places.saturday.isEmpty()) {
+            LinearLayout c = card(page);
+            strong(text(c, "Connect Saturday", 18, INK, 0));
+            text(c, "Bring your list, family schedule and readings to this phone. Listener and Places work without it.", 15, GRAY, 6);
+            button(box(c, true, 14), "Open Settings", PINE, PAPER, v -> startActivity(new Intent(this, SettingsActivity.class)));
+            return;
+        }
+        if (!s.status.isEmpty() && !s.status.equals("Up to date") || fresh && now - s.synced > 12 * 3600_000L)
+            text(page, (s.status.isEmpty() || s.status.equals("Up to date") ? "" : s.status + " ") + (s.synced == 0 ? ""
+                    : "Last updated " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(s.synced)) + "."),
+                    13, 0xff7a4a12, 8);
+        if (!fresh) {
+            text(page, s.synced == 0 ? "Getting today from Saturday…" : "The saved copy is too old to rely on. It updates when Saturday is in reach.", 16, INK, 16);
+            return;
+        }
+        boolean yesterday = !t.getString("day").equals(new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date(now)));
+        if (yesterday) text(page, "This list is from " + t.getString("day") + ".", 14, 0xff7a4a12, 8);
+
+        List<JSONObject> urgent = new ArrayList<>(), rest = new ArrayList<>(), done = new ArrayList<>();
+        JSONArray items = t.getJSONArray("items");
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject o = items.getJSONObject(i);
+            (o.optBoolean("done") ? done : o.optBoolean("urgent") && !yesterday ? urgent : rest).add(o);
+        }
+        if (!urgent.isEmpty()) {
+            LinearLayout c = card(page);
+            c.setBackground(shape(0xfffff1d6, 22));
+            strong(text(c, "Now", 14, 0xff7a4a12, 0));
+            for (JSONObject o : urgent) row(c, o);
+        }
+        JSONObject idea = t.optJSONObject("idea");
+        if (idea != null && !yesterday) {
+            LinearLayout c = box(page, false, 16);
+            c.setPadding(dp(22), dp(20), dp(22), dp(20));
+            c.setBackground(shape(PINE, 28));
+            text(c, idea.getString("why"), 13, MINT, 0);
+            TextView head = text(c, idea.getString("title"), 25, PAPER, 8), body = text(c, idea.getString("body"), 16, CLOUD, 6);
+            head.setTypeface(android.graphics.Typeface.SERIF);
+            LinearLayout row = box(c, true, 18);
+            String key = idea.getString("key");
+            button(row, "Done", MINT, INK, v -> press(key, "done"));
+            JSONArray alts = idea.optJSONArray("alts");
+            if (alts != null && alts.length() > 0) {
+                int[] at = {0};
+                button(row, "Another", 0xff29594f, PAPER, v -> {
+                    JSONObject next = alts.optJSONObject(at[0]++ % alts.length());
+                    head.setText(next.optString("title"));
+                    body.setText(next.optString("body"));
+                });
             }
-        });
+            button(row, "Not for me", 0xff29594f, PAPER, v -> press(key, "wrong"));
+        }
+        JSONArray ask = s.checks.optJSONArray("ask"), finished = s.checks.optJSONArray("finished");
+        if (ask != null && ask.length() + finished.length() > 0) {
+            LinearLayout c = card(page);
+            strong(text(c, "Looks finished", 17, INK, 0));
+            for (int i = 0; i < ask.length(); i++) {
+                JSONObject o = ask.getJSONObject(i);
+                text(c, o.getString("title"), 16, INK, 10);
+                text(c, o.getString("why") + ".", 13, GRAY, 0);
+                LinearLayout row = box(c, true, 8);
+                button(row, "Yes, done", PINE, PAPER, v -> press(o.optString("key"), "done"));
+                button(row, "Not yet", 0xffe7eee6, PINE, v -> press(o.optString("key"), "wrong"));
+            }
+            for (int i = 0; i < finished.length(); i++) {
+                JSONObject o = finished.getJSONObject(i);
+                text(c, o.getString("title"), 16, INK, 10);
+                text(c, "Finished by your rule.", 13, GRAY, 0);
+                button(box(c, true, 8), "Undo", 0xffe7eee6, PINE, v -> press(o.optString("key"), "undo"));
+            }
+        }
+        LinearLayout list = card(page);
+        strong(text(list, "On your list", 17, INK, 0));
+        for (JSONObject o : rest) row(list, o);
+        if (rest.isEmpty()) text(list, done.isEmpty() ? "Nothing else today." : "Everything else is done.", 15, GRAY, 6);
+        for (JSONObject o : done) row(list, o);
+
+        JSONObject offer = t.optJSONObject("offer");
+        if (offer != null) {
+            LinearLayout c = card(page);
+            text(c, offer.getString("why"), 13, 0xff116556, 0);
+            strong(text(c, offer.getString("title"), 18, INK, 4));
+            text(c, offer.getString("body"), 15, GRAY, 4);
+            LinearLayout row = box(c, true, 12);
+            button(row, "Add to plan", PINE, PAPER, v -> { press(offer.optString("key"), "accept"); toast("Saved here. Saturday checks that it is still free."); });
+            button(row, "Not this time", 0xffe7eee6, PINE, v -> press(offer.optString("key"), "skip"));
+        }
+        JSONArray outing = t.getJSONArray("outing"), ahead = t.getJSONArray("ahead");
+        if (outing.length() > 0 || ahead.length() > 0 || t.optString("context").equals("stale")) {
+            LinearLayout c = card(page);
+            strong(text(c, "Coming up", 17, INK, 0));
+            for (int i = 0; i < ahead.length(); i++) {
+                JSONObject d = ahead.getJSONObject(i);
+                JSONArray events = d.getJSONArray("events");
+                if (events.length() == 0 && d.optString("supper").isEmpty()) continue;
+                text(c, i == 0 && !yesterday ? "Today" : d.getString("day"), 13, GRAY, 10);
+                for (int k = 0; k < events.length(); k++)
+                    text(c, events.getJSONObject(k).getString("when") + "  " + events.getJSONObject(k).getString("title"), 15, INK, 3);
+                if (!d.optString("supper").isEmpty()) text(c, "Supper  " + d.getString("supper"), 15, INK, 3);
+            }
+            if (t.optString("context").equals("stale")) text(c, "The family calendar has not updated lately, so it is left out.", 14, GRAY, 8);
+            for (int i = 0; i < outing.length(); i++) {
+                JSONObject o = outing.getJSONObject(i);
+                text(c, o.getString("name") + ", leave " + o.getString("leave") + " on " + o.getString("day"), 15, INK, 10);
+                button(box(c, true, 8), "Directions", 0xffe7eee6, PINE, v -> {
+                    try { startActivity(Alerts.map(o.optString("go"))); }
+                    catch (ActivityNotFoundException e) { toast("No map app is installed"); }
+                });
+            }
+        }
+        JSONObject verse = t.optJSONObject("verse");
+        if (verse != null) {
+            LinearLayout c = card(page);
+            TextView words = text(c, verse.getString("text"), 19, PINE, 0);
+            words.setTypeface(android.graphics.Typeface.SERIF);
+            text(c, verse.getString("ref"), 13, GRAY, 6);
+            text(c, verse.getString("practice"), 15, INK, 8);
+        }
+        int waiting = s.presses.size() + s.notes.size();
+        if (waiting > 0) text(page, waiting + (waiting == 1 ? " change" : " changes") + " saved here, waiting to reach Saturday.", 13, GRAY, 14);
+    }
+
+    private void row(LinearLayout parent, JSONObject o) throws JSONException {
+        CheckBox c = new CheckBox(this);
+        boolean done = o.optBoolean("done");
+        String at = o.optString("at"), detail = o.optString("detail");
+        c.setText((at.isEmpty() ? "" : clock(at) + "  ") + o.getString("title") + (detail.isEmpty() || done ? "" : "\n" + detail));
+        c.setTextSize(16);
+        c.setTextColor(done ? GRAY : INK);
+        c.setMinHeight(dp(48));
+        c.setChecked(done);
+        if (done) c.setPaintFlags(c.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+        c.setOnClickListener(v -> press(o.optString("key"), done ? "undo" : "done"));
+        add(parent, c, 4);
+    }
+
+    private String clock(String at) {
+        Calendar c = Calendar.getInstance();
+        c.set(Calendar.HOUR_OF_DAY, Integer.parseInt(at.substring(0, 2)));
+        c.set(Calendar.MINUTE, Integer.parseInt(at.substring(3, 5)));
+        return android.text.format.DateFormat.getTimeFormat(this).format(c.getTime());
     }
 }

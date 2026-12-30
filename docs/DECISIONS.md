@@ -5,6 +5,16 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-065 - The app opens on Today, and shows reminders without a push service
+**2026-12-29.** Extends ADR-063. The existing app gains Today, Remember and Settings, so pairing,
+the encrypted queue and the signing identity carry over. Recording has its own screen and shares
+no switch with reminders. A push service would see the traffic and needs an account, so the phone
+fetches cards ahead over the private network and uses local alarms. Showing a card that the
+server has not handed over would duplicate ntfy, so only held cards are shown. Leaving a place
+counts only after a stop, and the phone keeps where it is now, never where it has been. A place
+prompt is never reported. Exact alarms are optional, because Android asks the owner for them and
+the server covers a late one.
+
 ### ADR-063 - Reminders at a place, with locations kept on the phone
 **2026-12-29.** The Android app gains saved places and reminders shown on arrival. Google
 Play services geofencing reports a stay of about three minutes within 150 m, so the app never

@@ -59,7 +59,7 @@ public final class CaptureService extends Service {
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setContentTitle(paused ? "Listener · Paused" : waiting != null ? "Listener · Waiting" : trial ? "Listener · Battery trial" : "Listener · Microphone on")
                 .setContentText(paused ? "Microphone off · Tap Resume to listen" : waiting != null ? waiting + " · Auto-resume on" : trial ? "Trial audio is discarded" : "Filtering for speech on this phone")
-                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, ListenerActivity.class),
                         PendingIntent.FLAG_IMMUTABLE))
                 .addAction(paused ? action("Resume", "resume") : action("Pause", "pause"));
         if (!paused && !trial && waiting == null) note.addAction(action("Remember", "mark"));

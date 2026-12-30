@@ -1,6 +1,7 @@
 package org.listener.capture;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
 import android.text.InputType;
@@ -64,20 +65,103 @@ abstract class Screen extends Activity {
         return t;
     }
 
-    /** A scrolling page that stays clear of the system bars. */
+    /** The app reopens on whichever screen was used last, so each one catches up. */
+    @Override protected void onResume() {
+        super.onResume();
+        try {
+            Arrival.recover(this);
+            CompanionJob.hourly(this);
+            CompanionJob.soon(this);
+            Alerts.run(this);
+        } catch (IllegalStateException e) { /* Each screen explains a store it cannot open. */ }
+    }
+
+    private static final Object[][] TABS = {{"Today", MainActivity.class, R.drawable.today},
+            {"Remember", RememberActivity.class, R.drawable.remember}, {"Places", PlacesActivity.class, R.drawable.place},
+            {"Listener", ListenerActivity.class, R.drawable.wave}, {"Settings", SettingsActivity.class, R.drawable.settings}};
+
+    /** The five screens, always one tap apart. */
+    private LinearLayout tabs() {
+        LinearLayout bar = box(null, true, 0);
+        bar.setBackgroundColor(0xfffcfcf8);
+        for (Object[] tab : TABS) {
+            boolean here = tab[1] == getClass();
+            LinearLayout one = new LinearLayout(this);
+            one.setOrientation(LinearLayout.VERTICAL);
+            one.setGravity(Gravity.CENTER);
+            one.setMinimumHeight(dp(60));
+            ImageView icon = new ImageView(this);
+            icon.setImageResource((Integer) tab[2]);
+            icon.setColorFilter(here ? PINE : GRAY);
+            icon.setBackground(here ? shape(MINT, 16) : null);
+            icon.setPadding(dp(16), dp(4), dp(16), dp(4));
+            one.addView(icon, new LinearLayout.LayoutParams(-2, dp(30)));
+            TextView label = new TextView(this);
+            label.setText((String) tab[0]);
+            label.setTextSize(12);
+            label.setGravity(Gravity.CENTER);
+            label.setMaxLines(1);
+            label.setTextColor(here ? PINE : GRAY);
+            if (here) strong(label);
+            one.addView(label);
+            one.setContentDescription((String) tab[0]);
+            one.setSelected(here);
+            one.setOnClickListener(v -> {
+                if (here) return;
+                startActivity(new Intent(this, (Class<?>) tab[1]).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                        | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+            });
+            bar.addView(one, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        return bar;
+    }
+
+    LinearLayout card(LinearLayout page) {
+        LinearLayout card = box(page, false, 16);
+        card.setPadding(dp(18), dp(16), dp(18), dp(14));
+        card.setBackground(shape(0xffffffff, 22));
+        return card;
+    }
+    TextView title(LinearLayout page, String name) {
+        TextView t = text(page, name, 30, PINE, 0);
+        t.setTypeface(Typeface.SERIF);
+        t.setAccessibilityHeading(true);
+        return t;
+    }
+    Switch toggle(LinearLayout page, String name, boolean on, int top, CompoundButton.OnCheckedChangeListener action) {
+        Switch s = new Switch(this);
+        s.setText(name);
+        s.setTextSize(17);
+        s.setTextColor(INK);
+        s.setMinHeight(dp(48));
+        s.setChecked(on);
+        s.setOnCheckedChangeListener(action);
+        add(page, s, top);
+        return s;
+    }
+
+    /** A scrolling page above the tabs that stays clear of the system bars and the keyboard. */
     LinearLayout page() {
         getWindow().setDecorFitsSystemWindows(false);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(PAPER);
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(PAPER);
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+        LinearLayout tabs = tabs();
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(i.left, i.top, i.right, i.bottom);
+            int keys = insets.getInsets(WindowInsets.Type.ime()).bottom;
+            v.setPadding(i.left, i.top, i.right, keys);
+            tabs.setPadding(0, dp(2), 0, i.bottom);
+            tabs.setVisibility(keys > 0 ? View.GONE : View.VISIBLE);
             return insets;
         });
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout page = box(null, false, 0);
         page.setPadding(dp(20), dp(16), dp(20), dp(24));
         scroll.addView(page);
-        setContentView(scroll);
+        setContentView(root);
         return page;
     }
 

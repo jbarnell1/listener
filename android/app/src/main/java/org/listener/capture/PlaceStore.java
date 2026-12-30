@@ -11,6 +11,7 @@ final class PlaceStore {
         final String id, name;
         final double lat, lon;
         long last;
+        String role = "";   // home, work, shop, fuel, pickup, worship or visit. Never leaves the phone.
         final LinkedHashSet<String> also = new LinkedHashSet<>(); // "the store", as spoken
         List<String> names() {
             List<String> all = new ArrayList<>(also);
@@ -46,6 +47,7 @@ final class PlaceStore {
                     JSONObject o = p.getJSONObject(i);
                     Place place = new Place(o.getString("id"), o.getString("name"), o.getDouble("lat"),
                             o.getDouble("lon"), o.optLong("last"));
+                    place.role = o.optString("role");
                     JSONArray also = o.optJSONArray("also");
                     for (int k = 0; also != null && k < also.length(); k++) place.also.add(also.getString(k));
                     s.places.add(place);
@@ -111,7 +113,7 @@ final class PlaceStore {
         JSONArray p = new JSONArray();
         for (Place x : places)
             p.put(new JSONObject().put("id", x.id).put("name", x.name).put("lat", x.lat).put("lon", x.lon)
-                    .put("last", x.last).put("also", new JSONArray(x.also)));
+                    .put("last", x.last).put("also", new JSONArray(x.also)).put("role", x.role));
         Set<String> live = new HashSet<>();
         for (Reminders.Item i : reminders.list()) live.add(i.key);
         shown.keySet().retainAll(live);

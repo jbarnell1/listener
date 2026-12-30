@@ -24,9 +24,6 @@ public final class PlacesActivity extends Screen {
     @Override protected void onResume() {
         super.onResume();
         try {
-            CompanionJob.hourly(this);
-            CompanionJob.soon(this);
-            Arrival.recover(this);
             draw();
         } catch (IllegalStateException e) {
             toast("Saved places could not be opened on this phone");
@@ -37,8 +34,7 @@ public final class PlacesActivity extends Screen {
     private void draw() {
         PlaceStore store = PlaceStore.load(this);
         page.removeAllViews();
-        TextView title = text(page, "Places", 30, PINE, 0);
-        title.setTypeface(android.graphics.Typeface.SERIF);
+        title(page, "Places");
         text(page, "Remember something when you get there. Works whether or not Listener is recording.",
                 15, GRAY, 4);
 
@@ -60,8 +56,12 @@ public final class PlacesActivity extends Screen {
         button(actions, "Save a place", 0xffe7eee6, PINE, v -> addPlace());
 
         for (PlaceStore.Place p : store.places) {
-            LinearLayout card = card();
+            LinearLayout card = card(page);
             strong(text(card, p.name, 18, INK, 0));
+            TextView kind = text(card, p.role.isEmpty() ? "What kind of place?" : label(p.role), 14, 0xff116556, 2);
+            kind.setMinHeight(dp(44));
+            kind.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            kind.setOnClickListener(v -> kind(p));
             if (!p.also.isEmpty()) text(card, "Also: " + String.join(", ", p.also), 13, GRAY, 2);
             rows(card, store.reminders.at(p.names()));
             LinearLayout foot = box(card, true, 10);
@@ -73,27 +73,15 @@ public final class PlacesActivity extends Screen {
             if (!store.known(i.place)) loose.computeIfAbsent(Reminders.plain(i.place), k -> new ArrayList<>()).add(i);
         }
         for (List<Reminders.Item> items : loose.values()) {
-            LinearLayout card = card();
+            LinearLayout card = card(page);
             strong(text(card, items.get(0).place, 18, INK, 0));
             text(card, "This phone doesn’t know where that is yet.", 13, GRAY, 4);
             rows(card, items);
             if (!store.places.isEmpty()) button(box(card, true, 10), "Choose places", 0xffe7eee6, PINE,
                     v -> match(items.get(0).place));
         }
-        LinearLayout link = card();
-        strong(text(link, "Saturday", 17, INK, 0));
-        text(link, store.saturday.isEmpty() ? "Optional. Share reminders with your private planner. "
-                + "Only the place name and the reminder are sent."
-                : store.status.isEmpty() ? "Connected. Waiting for the first sync." : store.status, 14, GRAY, 6);
-        button(box(link, true, 12), store.saturday.isEmpty() ? "Connect" : "Change address",
-                0xffe7eee6, PINE, v -> connect(store.saturday));
-    }
-
-    private LinearLayout card() {
-        LinearLayout card = box(page, false, 16);
-        card.setPadding(dp(18), dp(16), dp(18), dp(14));
-        card.setBackground(shape(0xffffffff, 22));
-        return card;
+        text(page, store.saturday.isEmpty() ? "Connect Saturday in Settings to share this list with your planner."
+                : store.status.isEmpty() ? "Waiting for the first sync." : store.status, 13, GRAY, 18);
     }
 
     private void rows(LinearLayout card, List<Reminders.Item> items) {
@@ -117,6 +105,7 @@ public final class PlacesActivity extends Screen {
 
     private void set(boolean on) {
         PlaceStore.edit(this, s -> s.on = on);
+        if (!on) DayStore.edit(this, s -> s.inside.clear());
         Arrival.watch(this);
         draw();
     }
@@ -251,17 +240,33 @@ public final class PlacesActivity extends Screen {
                 }).show();
     }
 
+    private static final String[] ROLES = {"", "home", "work", "shop", "fuel", "pickup", "worship", "visit"};
+    private static final String[] LABELS = {"Just a place", "Home", "Work", "Shopping", "Fuel", "School or pickup",
+            "Church", "Friends or family"};
+    private static String label(String role) { return LABELS[Math.max(0, Arrays.asList(ROLES).indexOf(role))]; }
+
+    /** Tells this phone which of Saturday's suggestions fit here. Saturday never learns it. */
+    private void kind(PlaceStore.Place p) {
+        new AlertDialog.Builder(this).setTitle("What kind of place is " + p.name + "?")
+                .setSingleChoiceItems(LABELS, Arrays.asList(ROLES).indexOf(p.role), (d, i) -> {
+                    PlaceStore.edit(this, s -> { if (s.place(p.id) != null) s.place(p.id).role = ROLES[i]; });
+                    d.dismiss();
+                    draw();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
     private void removePlace(PlaceStore.Place p) {
         new AlertDialog.Builder(this).setTitle("Remove " + p.name + "?")
                 .setMessage("Its location is deleted from this phone. Reminders for it stay in the list.")
                 .setNegativeButton("Keep", null).setPositiveButton("Remove", (d, n) -> {
                     PlaceStore.edit(this, s -> s.places.removeIf(x -> x.id.equals(p.id)));
+                    DayStore.edit(this, s -> s.inside.remove(p.id));
                     Arrival.watch(this);
                     draw();
                 }).show();
     }
 
-    // --- reminders and Saturday -------------------------------------------------------------------
+    // --- reminders -------------------------------------------------------------------
 
     private void addReminder(String at) {
         List<String> names = new ArrayList<>();
@@ -279,23 +284,6 @@ public final class PlacesActivity extends Screen {
                     if (note.isEmpty() || note.length() > 200) { toast("Use up to 200 characters"); return; }
                     PlaceStore.edit(this, s -> s.reminders.add(UUID.randomUUID().toString().replace("-", ""),
                             (String) place.getSelectedItem(), note));
-                    CompanionJob.soon(this);
-                    draw();
-                }).show();
-    }
-
-    private void connect(String current) {
-        LinearLayout form = form();
-        text(form, "Your private Saturday address. The phone must be on the same private network.", 14, GRAY, 10);
-        EditText url = field(form, "https://", InputType.TYPE_TEXT_VARIATION_URI);
-        url.setText(current);
-        new AlertDialog.Builder(this).setTitle("Connect Saturday").setView(form).setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", (d, n) -> {
-                    String typed = url.getText().toString().trim(), address;
-                    try { address = typed.isEmpty() ? "" : Protocol.origin(typed); }
-                    catch (IllegalArgumentException e) { toast("Use an https:// address"); return; }
-                    PlaceStore.edit(this, s -> { s.saturday = address; s.status = ""; });
-                    CompanionJob.hourly(this);
                     CompanionJob.soon(this);
                     draw();
                 }).show();

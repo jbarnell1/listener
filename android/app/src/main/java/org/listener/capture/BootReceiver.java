@@ -20,6 +20,8 @@ public final class BootReceiver extends BroadcastReceiver {
         try {
             CompanionJob.hourly(context);
             Arrival.watch(context);
+            Alerts.run(context);
+            CompanionJob.soon(context);
         } catch (IllegalStateException e) { /* The Places screen explains it. */ }
     }
 }

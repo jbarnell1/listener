@@ -25,6 +25,13 @@ VAGUE = re.compile(r"^(?:there|here|it|this|that|this place|that place|them|him|
 TIMED = re.compile(r"\b(?:today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
                    r"(?:this|next) (?:week|month|weekend|morning|afternoon|evening)|at \d|\d ?[ap]\.?m)\b", re.I)
 JOINED = re.compile(r"\s+(?:and|but|so|because|with|for|if|unless|then|or)\s.*$", re.I)
+# "I got the lemons." Said in passing, so it can only support a reminder that already exists.
+FINISHED = re.compile(r"^(?:(?:ok(?:ay)?|yep|yes|alright|all right|so)[, ]+)?i (?:just |already )?"
+                      r"(?P<body>(?:got|bought|grabbed|picked up|dropped off|returned|mailed|filled up|filled)"
+                      r" .{2,120})$", re.I)
+NOT_FINISHED = re.compile(r"\b(?:not?|never|almost|nearly|should|could|would|might|maybe|if|when|wish|thought|"
+                          r"forgot|tomorrow|yesterday|last (?:week|month|year|time)|used to|to go|got to|"
+                          r"have to|need|going to|sick|tired|mad|home|here|there|him|her|them|it|you)\b|n.t\b", re.I)
 CANCEL = re.compile(r"\b(?:never mind|nevermind|cancel that|scratch that|just kidding|"
                     r"do not remind|don.t remind|forget (?:it|that)|for example|"
                     r"if i say|the phrase|just testing|just an example|test phrase)\b", re.I)
@@ -55,6 +62,32 @@ def placed(quote):
         return None
     clear = place == match["place"].strip(" ,.:-") and not REPEAT.search(text) and not SCHEDULE.search(what)
     return what, place, clear
+
+
+def finished(conn, tid):
+    """Store offsets where the enrolled owner plainly said an errand was done. No model reads
+    this and nothing is completed here."""
+    import television
+    turns, playing = playtime.frame(conn, tid)
+    owners = conn.execute("SELECT id,status,do_not_profile FROM speakers WHERE is_self=1").fetchall()
+    if playing or len(owners) != 1 or owners[0]["status"] != "enrolled" or owners[0]["do_not_profile"]:
+        return
+    alone = all(t["role"] == "self" for t in turns)
+    for row in conn.execute("SELECT id,text FROM segments WHERE transcript_id=? AND speaker_id=? "
+                            "ORDER BY t_start,id", (tid, owners[0]["id"])).fetchall():
+        text = row["text"] or ""
+        if "?" in text or CANCEL.search(text) or PERSONAL.search(text):
+            continue
+        for part in re.finditer(r"[^.!]+", text):
+            said = part[0].strip(" ,")
+            match = FINISHED.match(said)
+            if not match or NOT_FINISHED.search(said):
+                continue
+            start = row["text"].index(match["body"], part.start())
+            conn.execute("INSERT OR IGNORE INTO voice_done VALUES (?,?,?,?)",
+                         (row["id"], start, len(match["body"]), int(not alone or television.guarded(conn, tid))))
+            break
+    conn.commit()
 
 
 def commands(conn, tid):

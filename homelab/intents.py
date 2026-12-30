@@ -266,6 +266,7 @@ def keep_place(conn, tid, quote, spot, item, confidence):
 
 def run_for_transcript(conn, tid, verbose=False, marked=False):
     """A manual mark never substitutes for an enrolled owner's deliberate command."""
+    voice.finished(conn, tid)
     commands = voice.commands(conn, tid)
     if not commands:
         return []

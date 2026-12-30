@@ -85,3 +85,36 @@ def test_other_voices_cancellations_and_play_leave_nothing(household, model):  #
                                [(3, "You be the dragon"), (1, "Remind me to get a toy wand next time I'm at the castle")]]):
         intents.run_for_transcript(c, add(c, lines, i * 1000))
     assert saved(c) == []
+
+
+def done(c):
+    return [tuple(r) for r in c.execute("SELECT substr(text,start_char+1,chars),review FROM voice_done "
+                                        "JOIN segments ON id=segment_id ORDER BY id")]
+
+
+@pytest.mark.parametrize("said,span", [
+    ("I got the lemons.", "got the lemons"),
+    ("It was busy. Okay, I just picked up the soil.", "picked up the soil"),
+    ("I already filled up the tank", "filled up the tank"),
+])
+def test_a_finished_errand_is_noted_by_offset(household, said, span):  # noqa: F811
+    voice.finished(household, add(household, [(1, said)]))
+    assert done(household) == [(span, 0)]
+
+
+@pytest.mark.parametrize("said", [
+    "I got tired", "I got home", "I should have got the lemons", "I got to go", "Did I get the lemons?",
+    "I almost bought the soil", "I got the lemons, just kidding", "She got the lemons", "I bought it",
+    "I haven't picked up the soil", "I got the lemons yesterday",
+])
+def test_unclear_or_untrue_is_not_noted(household, said):  # noqa: F811
+    voice.finished(household, add(household, [(1, said)]))
+    assert done(household) == []
+
+
+def test_another_voice_marks_a_finished_errand_as_doubtful(household):  # noqa: F811
+    voice.finished(household, add(household, [(1, "I got the lemons"), (None, "Great")]))
+    assert done(household) == [("got the lemons", 1)]
+    other = add(household, [(None, "I got the soil")])
+    voice.finished(household, other)
+    assert len(done(household)) == 1

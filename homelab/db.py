@@ -85,6 +85,11 @@ CREATE TABLE IF NOT EXISTS voice_places (
   place_start INTEGER NOT NULL, place_chars INTEGER NOT NULL,   -- where
   review INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS voice_done (                          -- "I got the lemons", by offset
+  segment_id INTEGER PRIMARY KEY REFERENCES segments(id) ON DELETE CASCADE,
+  start_char INTEGER NOT NULL, chars INTEGER NOT NULL,
+  review INTEGER NOT NULL DEFAULT 1
+);
 CREATE TABLE IF NOT EXISTS intents (
   id           INTEGER PRIMARY KEY,
   segment_id   INTEGER REFERENCES segments(id),

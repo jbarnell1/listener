@@ -14,7 +14,7 @@ import org.json.JSONObject;
 
 public final class ListenerActivity extends Screen {
     private TextView mode, heading, desc, clock, change, count, last, queue, info, badge, filtered;
-    private Button primary, secondary, sync, setup;
+    private Button primary, secondary, sync, setup, dashboard;
     private Vault vault;
     private SharedPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -102,6 +102,10 @@ public final class ListenerActivity extends Screen {
             SyncJob.schedule(this, true);
             toast("Sync requested on unmetered Wi-Fi");
         });
+        dashboard = button(box(connection, true, 8), "Recordings and transcripts", Color.WHITE, PINE, v -> {
+            try { web(Protocol.origin(vault.connection().getString("url")) + "/"); }
+            catch (Exception e) { toast("Could not open saved connection"); }
+        });
         text(page, "Only record with everyone’s permission. Pause before private conversations. "
                 + "TV voices and some noise can still trigger capture.", 13, GRAY, 18);
     }
@@ -113,6 +117,7 @@ public final class ListenerActivity extends Screen {
             long secs = (live ? SystemClock.elapsedRealtime() - CaptureService.start :
                     prefs.getLong("elapsed", 0)) / 1000;
             int percent = CaptureService.battery(ListenerActivity.this);
+            dashboard.setVisibility(paired ? View.VISIBLE : View.GONE);
             badge.setText("Battery  " + percent + "%");
             String reason = CaptureService.state != null ? CaptureService.state : prefs.getString("state", "");
             String waiting = live ? CaptureService.waiting : null;
@@ -225,7 +230,7 @@ public final class ListenerActivity extends Screen {
     private void configure() {
         LinearLayout form = box(null, false, 0);
         form.setPadding(dp(22), 0, dp(22), dp(10));
-        text(form, "Open Listener → Settings → Device keys. Issue a new key just for this phone.", 14, GRAY, 10);
+        text(form, "In the Listener dashboard, open Settings → Device keys. Issue a new key just for this phone.", 14, GRAY, 10);
         EditText url = field(form, "HTTPS dashboard URL", InputType.TYPE_TEXT_VARIATION_URI);
         EditText device = field(form, "Device ID", InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         EditText key = field(form, "64-character device key", InputType.TYPE_TEXT_VARIATION_PASSWORD);

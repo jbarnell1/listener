@@ -105,9 +105,10 @@ phase docs implement it.
   Brief). Dated items also appear as a heads-up.
 - This decouples reminder delivery from our box being awake at reminder time.
 
-### Phone (ADR-027, ADR-058, ADR-063)
+### Phone (ADR-027, ADR-058, ADR-063, ADR-067)
 - The optional [Android client](../android/README.md) captures audio directly, buffers encrypted
   WAV clips and posts them over HTTPS with a per-device key. Capture is user initiated.
+- The app is named **Saturday** on the phone. Recording is its **Listener** screen (ADR-067).
 - The same app can show reminders on arrival at places saved on the phone, independent of
   capture, and share the list with a private Saturday planner (ADR-063).
 - ESP32 **captive-portal** for WiFi/hotspot/token provisioning (no app).

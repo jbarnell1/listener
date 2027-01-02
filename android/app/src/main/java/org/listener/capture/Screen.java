@@ -1,14 +1,15 @@
 package org.listener.capture;
 
 import android.app.Activity;
-import android.content.Intent;
+import android.content.*;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
 
-/** Shared look for Listener's screens. */
+/** Shared look for the app's screens. */
 abstract class Screen extends Activity {
     static final int PAPER = 0xfff6f6ef, PINE = 0xff123e36, MINT = 0xffb7f2ce,
             GRAY = 0xff546962, INK = 0xff142f28, CLOUD = 0xffdcebe2;
@@ -165,6 +166,11 @@ abstract class Screen extends Activity {
         return page;
     }
 
+    /** The full page opens in the browser, which does its own sign-in. */
+    void web(String address) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(address))); }
+        catch (ActivityNotFoundException e) { toast("No browser is installed"); }
+    }
     void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
     EditText field(LinearLayout box, String hint, int flags) {
         EditText edit = new EditText(this);

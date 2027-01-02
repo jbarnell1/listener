@@ -1,4 +1,7 @@
-# Listener for Android
+# Saturday for Android
+
+The app was called Listener before 1.7. Listener is now the name of its recording screen
+(ADR-067). Updating keeps the pairing, queue, places and notes.
 
 This optional microphone client works with the existing homelab ingest endpoint (ADR-058).
 Android 12 or newer. No account, analytics SDK, Bluetooth peripheral or vendor speech service
@@ -55,15 +58,18 @@ Force-stopping the app in Android settings ends everything until you open it aga
 
 | Screen | What it does |
 |---|---|
-| **Today** | One suggestion, anything urgent, your list, what is coming up, a reading |
+| **Today** | One suggestion, anything urgent, your list, what is coming up, a reading, links to the full pages |
 | **Remember** | Saves a thought, moment, task, preference or prayer, even offline |
 | **Places** | Reminders for a place |
-| **Listener** | Recording |
+| **Listener** | Recording, and a link to recordings and transcripts |
 | **Settings** | Saturday address, notifications, automatic finishing |
 
 Today needs a private [Saturday](https://github.com/jbarnell1/saturday-planner) server with
 `/api/companion/day`. With an older one, Today says it needs an update and Places keeps syncing.
 Recording never depends on Saturday, and reminders never depend on recording.
+
+The links open in your phone's browser at the addresses you already saved, so the phone must be
+on the private network. **Commonplace** appears only when Saturday says you have access to it.
 
 ## Personal notifications
 

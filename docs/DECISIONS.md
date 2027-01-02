@@ -5,6 +5,14 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-067 - One phone app, named Saturday, over separate servers
+**2027-01-02.** Extends ADR-065. The app opens on Today and recording is one of five screens, so
+its name is now Saturday. Listener stays the name of the recording feature, its notification and
+its Quick Settings tile. The app ID and signing key do not change, so an update keeps its data.
+Longer pages (weekend plan, schedule, notebook, Commonplace, transcripts) open in the browser.
+Building them again inside the app was rejected, because every feature would then be built twice.
+The servers stay separate: one can fail or restart alone, and transcripts stay out of the planner.
+
 ### ADR-065 - The app opens on Today, and shows reminders without a push service
 **2026-12-29.** Extends ADR-063. The existing app gains Today, Remember and Settings, so pairing,
 the encrypted queue and the signing identity carry over. Recording has its own screen and shares

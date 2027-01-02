@@ -16,6 +16,7 @@ public final class RememberActivity extends Screen {
             "Goes to your prayer notes."};
     private EditText text, person;
     private TextView help, waiting;
+    private Button notebook;
     private final Button[] chips = new Button[KINDS.length];
     private int kind;
 
@@ -47,6 +48,10 @@ public final class RememberActivity extends Screen {
         person.setFilters(new InputFilter[]{new InputFilter.LengthFilter(60)});
         button(box(page, true, 16), "Save", PINE, PAPER, v -> save());
         waiting = text(page, "", 13, GRAY, 12);
+        notebook = button(box(page, true, 12), "Open full notebook", 0xffe7eee6, PINE, v -> {
+            String saturday = PlaceStore.load(this).saturday;
+            if (!saturday.isEmpty()) web(saturday + "/notebook");
+        });
         choose(kind);
     }
 
@@ -86,8 +91,9 @@ public final class RememberActivity extends Screen {
         try {
             int n = DayStore.load(this).notes.size();
             boolean linked = !PlaceStore.load(this).saturday.isEmpty();
+            notebook.setVisibility(linked ? android.view.View.VISIBLE : android.view.View.GONE);
             waiting.setText(n == 0 ? linked ? "" : "Notes stay encrypted on this phone until you connect Saturday in Settings."
                     : n + (n == 1 ? " note" : " notes") + " encrypted here, waiting for Saturday.");
-        } catch (IllegalStateException e) { waiting.setText("Notes could not be opened on this phone."); }
+        } catch (IllegalStateException e) { notebook.setVisibility(android.view.View.GONE); waiting.setText("Notes could not be opened on this phone."); }
     }
 }

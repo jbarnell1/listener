@@ -51,9 +51,14 @@ public final class MainActivity extends Screen {
     private void draw() {
         page.removeAllViews();
         title(page, "Today");
-        try { draw(DayStore.load(this), PlaceStore.load(this)); }
+        try {
+            DayStore s = DayStore.load(this);
+            PlaceStore places = PlaceStore.load(this);
+            draw(s, places);
+            if (!places.saturday.isEmpty()) full(places.saturday, s.sources.optBoolean("library"));
+        }
         catch (IllegalStateException | JSONException e) {
-            text(page, "Today could not be opened on this phone. Listener and its queue are not affected.", 16, INK, 12);
+            text(page, "Today could not be opened on this phone. Recording and its queue are not affected.", 16, INK, 12);
         }
     }
 
@@ -67,7 +72,7 @@ public final class MainActivity extends Screen {
         if (places.saturday.isEmpty()) {
             LinearLayout c = card(page);
             strong(text(c, "Connect Saturday", 18, INK, 0));
-            text(c, "Bring your list, family schedule and readings to this phone. Listener and Places work without it.", 15, GRAY, 6);
+            text(c, "Bring your list, family schedule and readings to this phone. Recording and Places work without it.", 15, GRAY, 6);
             button(box(c, true, 14), "Open Settings", PINE, PAPER, v -> startActivity(new Intent(this, SettingsActivity.class)));
             return;
         }
@@ -184,6 +189,17 @@ public final class MainActivity extends Screen {
         }
         int waiting = s.presses.size() + s.notes.size();
         if (waiting > 0) text(page, waiting + (waiting == 1 ? " change" : " changes") + " saved here, waiting to reach Saturday.", 13, GRAY, 14);
+    }
+
+    /** Shown even when the saved day is too old, since the web page may still be in reach. */
+    private void full(String saturday, boolean library) {
+        LinearLayout c = card(page);
+        strong(text(c, "Full pages", 17, INK, 0));
+        text(c, "These open in your browser.", 13, GRAY, 2);
+        LinearLayout row = box(c, true, 12);
+        button(row, "Weekend plan", 0xffe7eee6, PINE, v -> web(saturday + "/"));
+        button(row, "Family schedule", 0xffe7eee6, PINE, v -> web(saturday + "/time"));
+        if (library) button(box(c, true, 8), "Commonplace", 0xffe7eee6, PINE, v -> web(saturday + "/commonplace"));
     }
 
     private void row(LinearLayout parent, JSONObject o) throws JSONException {

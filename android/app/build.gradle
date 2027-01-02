@@ -7,8 +7,8 @@ android {
         applicationId 'org.listener.capture'
         minSdk 31
         targetSdk 36
-        versionCode 4
-        versionName '1.3'
+        versionCode 8
+        versionName '1.7'
         // Only an explicitly configured household build migrates an existing connection.
         ['FROM','TO'].each { side ->
             def url = providers.gradleProperty("listenerMove${side}").orElse('').get()
@@ -27,5 +27,7 @@ android {
 
 dependencies {
     implementation 'com.cloudflare.realtimekit.android-vad:webrtc:2.0.10-cf.2'
+    // Arrival at saved places only. Android batches these checks to save power.
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
     testImplementation 'junit:junit:4.13.2'
 }

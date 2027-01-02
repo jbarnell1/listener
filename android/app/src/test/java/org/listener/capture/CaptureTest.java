@@ -3,6 +3,9 @@ package org.listener.capture;
 import static org.junit.Assert.*;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +25,70 @@ public class CaptureTest {
         assertEquals(url, Protocol.migrated(url, target, original));
         assertEquals(url, Protocol.migrated(url, original, "https://lab.other.ts.net/listener"));
         assertEquals(url, Protocol.migrated(url, original, target + "/other"));
+    }
+
+    @Test public void lowBatteryHoldsThenReleasesWithoutFlapping() {
+        assertFalse(Limits.batteryHold(false, 21, false));
+        assertTrue(Limits.batteryHold(false, 20, false));
+        assertTrue(Limits.batteryHold(true, 20, true));   // charging, still too low
+        assertTrue(Limits.batteryHold(true, 21, false));  // not enough to spare
+        assertFalse(Limits.batteryHold(true, 21, true));
+        assertFalse(Limits.batteryHold(true, 25, false));
+        assertTrue(Limits.batteryHold(true, -1, false));  // unknown level changes nothing
+    }
+
+    @Test public void remindersSurviveOfflineEditsAndLateReplies() {
+        Reminders r = new Reminders();
+        r.add("a", " Corner  market ", "Lemons");
+        r.add("b", "Library", "Return books");
+        assertEquals("Lemons", r.at(Arrays.asList("corner market")).get(0).text);
+        // "c" is added and "b" finished while a request holding only "a" and "b" is in flight.
+        ArrayList<String> sent = new ArrayList<>(r.added.keySet());
+        r.add("c", "Library", "Ask about story hour");
+        r.finish("b");
+        r.confirm(sent, new ArrayList<>(), Arrays.asList(new Reminders.Item("a", "Corner market", "Lemons"),
+                new Reminders.Item("b", "Library", "Return books")));
+        assertEquals(2, r.list().size());
+        assertEquals("Ask about story hour", r.at(Arrays.asList("Library")).get(0).text);
+        assertTrue(r.done.contains("b"));     // still to be sent
+        r.confirm(Arrays.asList("c"), Arrays.asList("b"), Arrays.asList(
+                new Reminders.Item("a", "Corner market", "Lemons"),
+                new Reminders.Item("c", "Library", "Ask about story hour")));
+        assertTrue(r.added.isEmpty() && r.done.isEmpty());
+        assertEquals(2, r.list().size());
+    }
+
+    @Test public void spokenPlaceNamesMatchWithoutGuessing() {
+        assertTrue(Reminders.same("The Corner Market", "corner market"));
+        assertTrue(Reminders.same("Sam\u2019s Hardware", "Sams hardware"));
+        assertFalse(Reminders.same("the store", "Corner market"));
+        Reminders r = new Reminders();
+        r.add("a", "the store", "Lemons");
+        assertTrue(r.at(Arrays.asList("Corner market")).isEmpty());
+        assertEquals(1, r.at(Arrays.asList("Corner market", "store")).size());
+    }
+
+    @Test public void anItemShowsOnceADayAndNewOnesStillShow() {
+        long hour = 3600_000L, now = 1000 * hour;
+        List<Reminders.Item> here = Arrays.asList(new Reminders.Item("a", "p", "x"), new Reminders.Item("b", "p", "y"));
+        Map<String, Long> shown = new HashMap<>();
+        shown.put("a", now - 3 * hour);
+        assertEquals("b", Reminders.due(here, shown, now).get(0).key);
+        assertEquals(1, Reminders.due(here, shown, now).size());
+        assertEquals(2, Reminders.due(here, shown, now + 20 * hour).size());
+    }
+
+    @Test public void oneArrivalPerVisit() {
+        long hour = 3600_000L, now = 100 * hour;
+        assertTrue(Reminders.arrived(now, 0));
+        assertFalse(Reminders.arrived(now, now - hour));
+        assertTrue(Reminders.arrived(now, now - 2 * hour));
+        assertTrue(Reminders.arrived(now, now + hour)); // the clock was set back
+    }
+
+    @Test public void saturdayAddressIsHttpsWithoutExtras() {
+        assertEquals("https://example.org/app", Protocol.origin(" https://example.org/app/ "));
+        assertThrows(IllegalArgumentException.class, () -> Protocol.origin("http://example.org"));
     }
 
     private void frames(int n, int volume) throws Exception {

@@ -42,7 +42,7 @@ final class PlaybackCheck {
         if (!Build.HARDWARE.startsWith("ranchu") && !Build.HARDWARE.startsWith("goldfish"))
             throw new IllegalStateException("Requires a disposable emulator");
         Context ctx = test.getTargetContext();
-        android.app.Activity activity = test.startActivitySync(new Intent(ctx, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        android.app.Activity activity = test.startActivitySync(new Intent(ctx, ListenerActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Intent service = new Intent(ctx, CaptureService.class);
         AudioTrack track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())

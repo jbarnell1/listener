@@ -22,6 +22,12 @@ public final class CaptureService extends Service {
     private volatile String stopReason;
     private SharedPreferences prefs;
     private NotificationManager notices;
+    private volatile String hold; // Keep listening: mic released until this clears.
+    private final BroadcastReceiver power = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            synchronized (controls) { controls.notifyAll(); }
+        }
+    };
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -31,6 +37,14 @@ public final class CaptureService extends Service {
         int scale = status.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
         return status.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) * 100 / Math.max(1, scale);
     }
+
+    private static boolean charging(Context c) {
+        Intent status = c.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        return status != null && status.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+    }
+
+    private boolean keep() { return !trial && Resume.keep(this); }
+    private int sticky() { return keep() ? START_STICKY : START_NOT_STICKY; }
 
     private Notification.Action action(String label, String command) {
         PendingIntent pending = PendingIntent.getService(this, 0,
@@ -45,7 +59,7 @@ public final class CaptureService extends Service {
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
                 .setContentTitle(paused ? "Listener · Paused" : waiting != null ? "Listener · Waiting" : trial ? "Listener · Battery trial" : "Listener · Microphone on")
                 .setContentText(paused ? "Microphone off · Tap Resume to listen" : waiting != null ? waiting + " · Auto-resume on" : trial ? "Trial audio is discarded" : "Filtering for speech on this phone")
-                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, ListenerActivity.class),
                         PendingIntent.FLAG_IMMUTABLE))
                 .addAction(paused ? action("Resume", "resume") : action("Pause", "pause"));
         if (!paused && !trial && waiting == null) note.addAction(action("Remember", "mark"));
@@ -61,16 +75,28 @@ public final class CaptureService extends Service {
         String command = intent == null ? "" : intent.getAction();
         if (active) {
             synchronized (controls) {
-                if ("pause".equals(command)) pauseRequested = true;
+                if ("pause".equals(command)) {
+                    // Saved before anything else, so a crash cannot turn a pause into a restart.
+                    if (!trial) prefs.edit().putBoolean("held", true).commit();
+                    pauseRequested = true;
+                }
                 if ("resume".equals(command) && paused) pauseRequested = false;
-                if ("stop".equals(command)) stopReason = "Session ended";
+                if ("stop".equals(command)) {
+                    if (!trial) prefs.edit().putBoolean("wanted", false).apply();
+                    stopReason = "Session ended";
+                }
                 if ("mark".equals(command) && !pauseRequested && !paused && !trial && waiting == null)
                     remember.set(true);
                 controls.notifyAll();
             }
-            return START_NOT_STICKY;
+            return sticky();
         }
+        // Android restarted the service after ending the process. It may refuse the microphone,
+        // in which case the owner gets a one-tap notification instead.
+        boolean revived = intent == null && Resume.wanted(this) && !Resume.prefs(this).getBoolean("held", false);
+        if (revived) command = "start";
         if (!"start".equals(command) && !"trial".equals(command)) {
+            Resume.ask(this);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -83,7 +109,7 @@ public final class CaptureService extends Service {
         clips = analyzed = selected = 0;
         capturing = false;
         paused = pauseRequested = false;
-        waiting = null;
+        waiting = hold = null;
         start = SystemClock.elapsedRealtime();
         stopReason = null;
         remember.set(false);
@@ -92,14 +118,18 @@ public final class CaptureService extends Service {
                     != PackageManager.PERMISSION_GRANTED) throw new SecurityException();
             startForeground(7, notification());
         } catch (RuntimeException e) {
-            state = "Enable microphone and notification controls";
+            state = revived ? "Interrupted by Android" : "Enable microphone and notification controls";
+            Resume.ask(this);
             stopSelf();
             return START_NOT_STICKY;
         }
         state = trial ? "Battery trial" : "Listening";
         active = true;
+        if (!trial) prefs.edit().putBoolean("wanted", true).putBoolean("held", false).apply();
+        Resume.clear(this);
+        registerReceiver(power, new IntentFilter(Intent.ACTION_POWER_CONNECTED));
         new Thread(this::record, "listener-capture").start();
-        return START_NOT_STICKY;
+        return sticky();
     }
 
     private void waitingFor(String reason) {
@@ -108,13 +138,29 @@ public final class CaptureService extends Service {
         notices.notify(7, notification());
     }
 
-    private void checkLimits(long limit) {
+    private boolean controlsShown() {
+        for (android.service.notification.StatusBarNotification n : notices.getActiveNotifications())
+            if (n.getId() == 7) return true;
+        return false;
+    }
+
+    private void checkLimits(long limit, Vault vault) {
         if (stopReason != null) return;
+        boolean keep = keep();
+        if (!visibleControls()) { stopReason = "Notifications disabled"; return; }
+        if (keep) {
+            // The microphone never runs without its controls: put a dismissed notification back.
+            if (!controlsShown()) notices.notify(7, notification());
+            hold = Limits.batteryHold("Battery low".equals(hold), battery(this), charging(this)) ? "Battery low"
+                    : vault.full() ? "Storage full" : null;
+            return;
+        }
+        hold = null;
         if (SystemClock.elapsedRealtime() - start >= limit)
             stopReason = trial ? "Trial complete" : "12-hour limit reached";
-        else if (battery(this) <= 20) stopReason = "Stopped at 20% battery";
-        else if (!visibleControls()) stopReason = "Notifications disabled";
-        else if (notices.getActiveNotifications().length == 0) stopReason = "Controls dismissed";
+        else if (battery(this) <= Limits.STOP_AT) stopReason = "Stopped at 20% battery";
+        else if (!trial && vault.full()) stopReason = "Storage limit reached";
+        else if (!controlsShown()) stopReason = "Controls dismissed";
     }
 
     @SuppressLint("MissingPermission") // Checked before starting the foreground service.
@@ -124,8 +170,8 @@ public final class CaptureService extends Service {
         AudioRecord mic = null;
         // Android manages capture power while AudioRecord is active.
         try (SpeechDetector detector = new SpeechDetector()) {
-            if (initial <= 20) { stopReason = "Battery at or below 20%"; return; }
-            if (!trial && (!vault.paired() || vault.full())) {
+            if (!keep() && initial <= Limits.STOP_AT) { stopReason = "Battery at or below 20%"; return; }
+            if (!trial && (!vault.paired() || !keep() && vault.full())) {
                 stopReason = "Check pairing or free space";
                 return;
             }
@@ -135,22 +181,25 @@ public final class CaptureService extends Service {
             Segmenter gate = new Segmenter(trial ? null : (audio, marked) -> {
                 vault.enqueue(audio, marked);
                 SyncJob.schedule(this, false);
-                if (vault.full()) stopReason = "Storage limit reached";
+                if (vault.full()) {
+                    if (keep()) hold = "Storage full";
+                    else stopReason = "Storage limit reached";
+                }
             });
             short[] frame = new short[Segmenter.FRAME];
             // Fewer blocking read calls while listening. Keep responsive 100 ms detector frames.
             short[] batch = new short[5 * frame.length];
             int frames = 0, used = 0, errors = 0;
-            long nextCheck = start + 10000, retryAfter = 0;
+            long nextCheck = keep() ? start : start + 10000, retryAfter = 0;
             boolean interrupted = false;
             while (stopReason == null) {
                 long now = SystemClock.elapsedRealtime();
                 if (now >= nextCheck) {
-                    checkLimits(limit);
+                    checkLimits(limit, vault);
                     nextCheck = now + 10000;
                     if (stopReason != null) break;
                 }
-                if (pauseRequested) {
+                if (pauseRequested || hold != null) {
                     // Only advertise Resume once the recorder is released and the clip is closed.
                     if (mic != null) {
                         mic.release();
@@ -162,19 +211,25 @@ public final class CaptureService extends Service {
                     used = errors = 0;
                     interrupted = false;
                     retryAfter = 0;
-                    waiting = null;
-                    if (stopReason != null) break;
-                    paused = true;
-                    notices.notify(7, notification());
-                    while (pauseRequested && stopReason == null) {
-                        synchronized (controls) {
-                            if (pauseRequested && stopReason == null) controls.wait(10000);
+                    while ((pauseRequested || hold != null) && stopReason == null) {
+                        boolean pausing = pauseRequested;
+                        String why = pausing ? null : hold;
+                        if (paused != pausing || !java.util.Objects.equals(waiting, why)) {
+                            paused = pausing;
+                            waiting = why;
+                            if (!trial) prefs.edit().putBoolean("held", pausing).apply();
+                            notices.notify(7, notification());
                         }
-                        checkLimits(limit);
+                        synchronized (controls) {
+                            if (pausing == pauseRequested && stopReason == null) controls.wait(10000);
+                        }
+                        checkLimits(limit, vault);
                     }
                     if (stopReason != null) break;
                     // Recheck media and calls before opening a fresh AudioRecord.
                     paused = false;
+                    if (!trial) prefs.edit().putBoolean("held", false).apply();
+                    waiting = null;
                     waitingFor("Checking microphone");
                     continue;
                 }
@@ -217,11 +272,12 @@ public final class CaptureService extends Service {
                     used = 0;
                     remember.set(false);
                     waitingFor(reason);
-                    if ("Mic unavailable".equals(reason) && ++errors >= 4) {
+                    boolean failing = "Mic unavailable".equals(reason) && ++errors >= 4;
+                    if (failing && !keep()) {
                         stopReason = "Microphone unavailable";
                         break;
                     }
-                    retryAfter = SystemClock.elapsedRealtime() + 2000;
+                    retryAfter = SystemClock.elapsedRealtime() + (failing ? 30_000 : 2000);
                     continue;
                 }
                 if (pauseRequested || stopReason != null) continue;
@@ -234,9 +290,10 @@ public final class CaptureService extends Service {
                     if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                         mic.release();
                         mic = null;
-                        if (++errors >= 4) { stopReason = "Microphone unavailable"; break; }
+                        boolean failing = ++errors >= 4;
+                        if (failing && !keep()) { stopReason = "Microphone unavailable"; break; }
                         waitingFor("Mic unavailable");
-                        retryAfter = SystemClock.elapsedRealtime() + 2000;
+                        retryAfter = SystemClock.elapsedRealtime() + (failing ? 30_000 : 2000);
                     }
                     continue;
                 }
@@ -280,6 +337,8 @@ public final class CaptureService extends Service {
                 active = false;
                 paused = false;
                 stopForeground(STOP_FOREGROUND_REMOVE);
+                // Anything but an explicit Stop leaves a one-tap way back.
+                if (!trial) Resume.ask(this);
                 stopSelf();
             });
         }
@@ -293,6 +352,7 @@ public final class CaptureService extends Service {
     }
 
     @Override public void onDestroy() {
+        try { unregisterReceiver(power); } catch (IllegalArgumentException ignored) { /* never started */ }
         synchronized (controls) {
             if (active && stopReason == null) stopReason = "System stopped capture";
             controls.notifyAll();

@@ -5,6 +5,46 @@ is reversed, add a new entry rather than editing the old one.
 
 ## Decisions
 
+### ADR-067 - One phone app, named Saturday, over separate servers
+**2027-01-02.** Extends ADR-065. The app opens on Today and recording is one of five screens, so
+its name is now Saturday. Listener stays the name of the recording feature, its notification and
+its Quick Settings tile. The app ID and signing key do not change, so an update keeps its data.
+Longer pages (weekend plan, schedule, notebook, Commonplace, transcripts) open in the browser.
+Building them again inside the app was rejected, because every feature would then be built twice.
+The servers stay separate: one can fail or restart alone, and transcripts stay out of the planner.
+
+### ADR-065 - The app opens on Today, and shows reminders without a push service
+**2026-12-29.** Extends ADR-063. The existing app gains Today, Remember and Settings, so pairing,
+the encrypted queue and the signing identity carry over. Recording has its own screen and shares
+no switch with reminders. A push service would see the traffic and needs an account, so the phone
+fetches cards ahead over the private network and uses local alarms. Showing a card that the
+server has not handed over would duplicate ntfy, so only held cards are shown. Leaving a place
+counts only after a stop, and the phone keeps where it is now, never where it has been. A place
+prompt is never reported. Exact alarms are optional, because Android asks the owner for them and
+the server covers a late one.
+
+### ADR-063 - Reminders at a place, with locations kept on the phone
+**2026-12-29.** The Android app gains saved places and reminders shown on arrival. Google
+Play services geofencing reports a stay of about three minutes within 150 m, so the app never
+polls for location and driving past does nothing. It works separately from the microphone, and
+location is off until the owner turns it on. Coordinates stay in the phone's encrypted store.
+A private Saturday planner can hold the same list, by place name and text only, and never
+learns about a visit. A visit gets one notification however long the list is, and an item shows at most once a day.
+A place name the phone does not know is matched by the owner once, never guessed.
+A reminder is finished only by the owner. Play services is a proprietary
+dependency; the framework's own proximity alerts were rejected because they need frequent
+location fixes and have no concept of staying. Finishing a reminder from a purchase or from
+something Listener heard is left for later and would be off by default.
+
+### ADR-062 - Keep listening through a low battery, restarts and the time limit
+**2026-12-29.** Refines ADR-058 and ADR-061 with an optional setting, off by default. Android
+14 and later refuse a microphone service started at boot or from the background, but a service
+that is already running keeps its access. With **Keep listening** on, a low battery, full
+storage or failing microphone therefore holds the session with the recorder released instead
+of ending it. Android restarts the service if it ends the process. A reboot or app update
+cannot be recovered without the owner, so a notification offers one tap to resume. A manual
+pause survives all of these, Stop clears the request, and trials never restart.
+
 ### ADR-061 - Distinguish a manual microphone pause from ending a session
 **2026-12-14.** Keep the existing foreground session and its notification during manual
 pause. Release the recorder, finish the clip, clear lead-in and marks, and require an

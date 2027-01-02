@@ -16,6 +16,10 @@ al., 2023); no code was taken from it.
 
 ## Android capture
 
+The APK includes Google Play services location, under the
+[Android SDK license](https://developer.android.com/studio/terms), for arrival at saved places
+(ADR-063).
+
 The APK includes the [Android VAD WebRTC module](https://central.sonatype.com/artifact/com.cloudflare.realtimekit.android-vad/webrtc/2.0.10-cf.2)
 (MIT) and its native WebRTC detector (BSD). See the
 [packaged notices](../android/app/src/main/assets/notices/) and ADR-059.
